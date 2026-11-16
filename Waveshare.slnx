@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Waveshare.Companion/Waveshare.Companion.csproj" />
+    <Project Path="src/Waveshare.Core/Waveshare.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Waveshare.Checks/Waveshare.Checks.csproj" />
+  </Folder>
+</Solution>

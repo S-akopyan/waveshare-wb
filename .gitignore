@@ -1,0 +1,11 @@
+.tools/
+**/bin/
+**/obj/
+artifacts/
+.vs/
+*.user
+*.tsbuildinfo
+**/node_modules/
+src/Waveshare.DesktopUI/dist/
+src/Waveshare.DesktopUI/test-results/
+src/Waveshare.DesktopUI/playwright-report/
