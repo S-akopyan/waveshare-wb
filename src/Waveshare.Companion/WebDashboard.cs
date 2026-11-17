@@ -63,7 +63,7 @@ public sealed class WebDashboard : UserControl
     public void Publish(object payload)
     {
         if (!ready || IsDisposed || view.CoreWebView2 is null) return;
-        view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "state", payload }));
+        view.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "state", payload }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
     }
     public void Reply(string requestId, bool ok, string? error = null)
     {

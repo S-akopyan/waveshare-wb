@@ -6,7 +6,8 @@ namespace Waveshare.Companion;
 public sealed record DeviceInfo(string DeviceId, string Firmware, int OtaMaxSize, string RunningPartition,
     int IconX = 0, int IconY = 0, int IconWidth = 0, int IconHeight = 0, int IconZoom = 0,
     string IconTarget = "", string IconHash = "", int IconCacheCount = 0, int ArcRotation = 0, int ArcColor = 0,
-    int ArcStart = 0, int ArcEnd = 0, int ArcMode = 0, int ArcValue = 0, int ArcIndicatorStart = 0, int ArcIndicatorEnd = 0, int Brightness = 0, bool TransportMenuVisible = false);
+    int ArcStart = 0, int ArcEnd = 0, int ArcMode = 0, int ArcValue = 0, int ArcIndicatorStart = 0, int ArcIndicatorEnd = 0, int Brightness = 0, bool TransportMenuVisible = false,
+    int MediaButtonSize = 0, int MediaButtonHitSize = 0);
 
 public static class DeviceHttp
 {
@@ -35,7 +36,8 @@ public static class DeviceHttp
             Number("iconX"), Number("iconY"), Number("iconWidth"), Number("iconHeight"), Number("iconZoom"),
             Text("iconTarget"), Text("iconHash"), Number("iconCacheCount"), Number("arcRotation"), Number("arcColor"),
             Number("arcStart"), Number("arcEnd"), Number("arcMode"), Number("arcValue"), Number("arcIndicatorStart"), Number("arcIndicatorEnd"), Number("brightness"),
-            root.TryGetProperty("transportMenuVisible", out var menu) && menu.ValueKind == JsonValueKind.True);
+            root.TryGetProperty("transportMenuVisible", out var menu) && menu.ValueKind == JsonValueKind.True,
+            Number("mediaButtonSize"), Number("mediaButtonHitSize"));
     }
 
     public static async Task UploadAsync(WifiSettings settings, string file)

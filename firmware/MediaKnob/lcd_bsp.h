@@ -27,7 +27,19 @@ static void example_increase_lvgl_tick(void *arg);
 static void example_lvgl_port_task(void *arg);
 static void example_lvgl_unlock(void);
 static bool example_lvgl_lock(int timeout_ms);
+typedef struct {
+  uint32_t framePublishCount;
+  uint32_t dmaTransfers;
+  uint32_t flushErrors;
+  uint32_t lastFlushCount;
+  uint32_t lastFrameUs;
+  uint32_t lastPublishUs;
+  uint32_t maxPublishUs;
+} lcd_render_stats_t;
+lcd_render_stats_t lcd_render_stats(void);
 void lcd_lvgl_Init(void);
+bool lcd_set_display_sleep(bool sleeping);
+uint16_t lcd_rotation_degrees(void);
 static void example_lvgl_touch_cb(lv_indev_drv_t *drv, lv_indev_data_t *data);
 #ifdef __cplusplus
 }

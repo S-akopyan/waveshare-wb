@@ -1,0 +1,22 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const file=path.join(__dirname,'../MediaKnob/knob_direction_policy.h');
+assert.ok(fs.existsSync(file),'directional switches need shared bounce filtering');
+const source=fs.readFileSync(file,'utf8');
+const body=source.slice(source.indexOf('{',source.indexOf(' knobDirectionAccept('))+1,source.lastIndexOf('}'))
+ .replace(/p->/g,'p.').replace(/uint32_t guard/g,'let guard').replace(/\(uint32_t\)\(now - p.lastAt\)/g,'((now-p.lastAt)>>>0)');
+const accept=new Function('p','direction','now',body);
+let p={lastAt:0,direction:0,accepted:false};
+assert.equal(accept(p,1,100),true);
+for(const time of [1200,2500,5900])assert.equal(accept(p,1,time),false,'same-contact bounce must not skip cards');
+for(const time of [500,3000,9000])assert.equal(accept(p,-1,time),false,'opposite-contact chatter must not reverse navigation');
+assert.equal(accept(p,1,6100),true,'real next detent after6ms works');
+assert.equal(accept(p,-1,18100),true,'deliberate reversal after12ms works');
+p={lastAt:0,direction:0,accepted:false};
+for(let i=0;i<1000;i++)assert.equal(accept(p,1,i*8000),true,'fast continuous125detents/s must not be tied to animation');
+assert.equal(accept(p,-1,8004000),true,'reverse after spinning');
+p={lastAt:0xfffffff0,direction:1,accepted:true};
+assert.equal(accept(p,-1,20),false);assert.equal(accept(p,-1,13000),true,'guard handles micros wrap');
+const driver=fs.readFileSync(path.join(__dirname,'../MediaKnob/bidi_switch_knob.c'),'utf8');
+assert.match(driver,/knobDirectionAccept\(&knob->direction/,'filter must apply across both GPIO channels before counting');
+assert.match(driver,/knob->direction.accepted = false/,'resume must reset directional history');
+console.log('Knob shared debounce passed: duplicate detents, opposite chatter, deliberate reversal,1000fast detents, timer wrap, resume integration.');

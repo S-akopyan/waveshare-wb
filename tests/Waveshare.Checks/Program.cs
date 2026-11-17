@@ -12,6 +12,23 @@ void Check(bool result, string name)
     Console.WriteLine("PASS: " + name);
     checks++;
 }
+WidgetProfileChecks.Run(Check);
+DevicePreferencesChecks.Run(Check);
+IconWireChecks.Run(Check);
+var skipCalls = new List<string>();
+var skipRoute = await MediaSkipRouter.SendAsync("next", command => { skipCalls.Add(command); return Task.FromResult(false); }, key => { skipCalls.Add(key.ToString("X")); return true; });
+Check(skipRoute == MediaSkipRoute.SystemKey && skipCalls.SequenceEqual(new[] { "B0" }), "next uses standard Windows media key first");
+skipCalls.Clear();
+skipRoute = await MediaSkipRouter.SendAsync("previous", command => { skipCalls.Add(command); return Task.FromResult(false); }, key => { skipCalls.Add(key.ToString("X")); return true; });
+Check(skipRoute == MediaSkipRoute.SystemKey && skipCalls.SequenceEqual(new[] { "B1" }), "previous uses standard Windows media key first");
+skipRoute = await MediaSkipRouter.SendAsync("next", _ => throw new Exception("Must not send duplicate session command"), _ => true);
+Check(skipRoute == MediaSkipRoute.SystemKey, "delivered Windows key is not duplicated through player API");
+skipRoute = await MediaSkipRouter.SendAsync("next", _ => Task.FromResult(true), _ => false);
+Check(skipRoute == MediaSkipRoute.Session, "player API is used only if Windows input was rejected");
+skipRoute = await MediaSkipRouter.SendAsync("previous", _ => Task.FromResult(false), _ => false);
+Check(skipRoute == MediaSkipRoute.Unavailable, "failed Windows input is not reported as delivered");
+skipRoute = await MediaSkipRouter.SendAsync("other", _ => throw new Exception("Invalid command routed"), _ => throw new Exception("Invalid key sent"));
+Check(skipRoute == MediaSkipRoute.Unavailable && MediaSkipRouter.VirtualKey("play_pause") == 0, "skip fallback accepts only next and previous");
 var playbackIntent = new PlaybackIntent();
 var playbackNow = DateTimeOffset.UtcNow;
 var firstToggle = playbackIntent.Next("player", "Playing", playbackNow);
@@ -52,6 +69,18 @@ var placement = IconGeometry.FitCentered(bounds, 320, 10);
 Check(placement == new IconRectangle(10, 10, 300, 300), "visible icon artwork centered on 320px canvas");
 var widePlacement = IconGeometry.FitCentered(new(0, 0, 100, 50), 320, 10);
 Check(widePlacement == new IconRectangle(10, 85, 300, 150), "icon centering preserves aspect ratio");
+var solidSquare = Enumerable.Repeat((byte)255, 100 * 100).ToArray();
+var safeSquare = IconGeometry.FitCircular(solidSquare, 100, 100, new(0, 0, 100, 100), 320, 10, 174);
+Check(safeSquare.Width < 250 && safeSquare.Height == safeSquare.Width && safeSquare.X == safeSquare.Y,
+    "opaque square logo fits whole inside circular display without clipping corners");
+var roundAlpha = new byte[100 * 100];
+for (int y = 0; y < 100; y++) for (int x = 0; x < 100; x++)
+    if ((x - 49.5) * (x - 49.5) + (y - 49.5) * (y - 49.5) <= 49 * 49) roundAlpha[y * 100 + x] = 255;
+var roundBounds = IconGeometry.AlphaBounds(roundAlpha, 100, 100);
+Check(IconGeometry.FitCircular(roundAlpha, 100, 100, roundBounds, 320, 10, 174) == IconGeometry.FitCentered(roundBounds, 320, 10),
+    "already round artwork retains its original size");
+Check(IconGeometry.FitCircular(Enumerable.Repeat((byte)255, 100 * 50).ToArray(), 100, 50, new(0,0,100,50), 320, 10, 174) == widePlacement,
+    "wide artwork preserves aspect and size when its corners already fit");
 Check(IconGeometry.AlphaBounds(new byte[16], 4, 4) == new IconRectangle(0, 0, 4, 4), "transparent icon has safe bounds");
 var delivery = new IconDeliveryState();
 delivery.Select("A"); var initialTransfer = delivery.BeginTransfer(); delivery.Acknowledge("A", "hash-a", initialTransfer);

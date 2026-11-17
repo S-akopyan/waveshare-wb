@@ -3,7 +3,7 @@ using Waveshare.Companion;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
         using var form = new Form { Opacity = 0, ShowInTaskbar = false };
@@ -20,6 +20,18 @@ internal static class Program
                 original = before.Playback;
                 originalApp = before.App;
                 Console.WriteLine("Initial playback=" + original);
+                if (args.Contains("--skip"))
+                {
+                    var nativeInput = typeof(WindowsMediaKeys).GetNestedType("Input", System.Reflection.BindingFlags.NonPublic)!;
+                    if (System.Runtime.InteropServices.Marshal.SizeOf(nativeInput) != (IntPtr.Size == 8 ? 40 : 28)) throw new Exception("Native INPUT layout is invalid.");
+                    foreach (var command in new[] { "next", "previous" })
+                    {
+                        if (!await service.ExecuteAsync(command)) throw new Exception("Windows did not accept " + command);
+                        Console.WriteLine("PASS: " + command + " delivered; " + service.LastResultMessage);
+                        await Task.Delay(250);
+                    }
+                    return;
+                }
                 var result = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => service.ExecuteAsync("play_pause")));
                 if (!result.All(accepted => accepted)) throw new Exception("Player rejected one or more commands.");
                 await Task.Delay(1500);

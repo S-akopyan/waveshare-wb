@@ -12,3 +12,5 @@ String networkApName();
 String networkApPassword();
 void companionReceiveNetworkLine(const char *line);
 void companionUiDiagnostics(cJSON *root);
+
+bool networkOtaActive();

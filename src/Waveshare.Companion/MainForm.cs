@@ -3,7 +3,7 @@ using Waveshare.Core;
 
 namespace Waveshare.Companion;
 
-public sealed class MainForm : Form
+public sealed partial class MainForm : Form
 {
     private readonly AudioService audio = new();
     private readonly AppMixerService mixerAudio = new();
@@ -51,6 +51,8 @@ public sealed class MainForm : Form
     private bool webBusy;
     private string connectedFirmware = "";
     private int? deviceBrightness;
+    private int? deviceSleepSeconds;
+    private bool? deviceHapticsEnabled, deviceHapticsAvailable, deviceDisplaySleeping;
     private int mediaRevision;
     private bool refreshAgain;
 
@@ -132,15 +134,21 @@ public sealed class MainForm : Form
         transport.CommandReceived += (generation, command) => Post(async () =>
         {
             if (!ReferenceEquals(transport, active) || generation != transport.Generation || !transport.IsOpen) return;
+            if (profileSender.Handle(command)) return;
             if (command.Type == "hello")
             {
                 connectedFirmware = command.Value ?? "";
                 if (command.Brightness is int brightness) deviceBrightness = brightness;
+                deviceSleepSeconds = command.SleepSeconds;
+                deviceHapticsEnabled = command.HapticsEnabled;
+                deviceHapticsAvailable = command.HapticsAvailable;
+                deviceDisplaySleeping = command.DisplaySleeping;
                 var firstHello = !ready;
                 if (firstHello) { CancelIcon(); iconDelivery.Reset(); mixerRequest = 0; }
                 ready = true; connection.Text = mode.SelectedIndex == 1 ? "Wi-Fi · " + wifiHost.Text + " · контроллер готов" : "Контроллер готов · протокол v1";
                 if (firstHello) Send(new { type = "hello", version = 1, app = "Waveshare.Companion" });
                 await RefreshAsync();
+                if (firstHello) _ = SyncStoredProfileAsync();
             }
             else if (ready) await ExecuteAsync(command);
         });
@@ -172,7 +180,7 @@ public sealed class MainForm : Form
                 else connection.Text = "Порт " + initialPort + " не найден";
             }
         };
-        FormClosing += (_, e) => { if (updating || connectingWifi || webBusy) { e.Cancel = true; return; } closing = true; timer.Stop(); CancelIcon(); usb.Dispose(); wifi.Dispose(); };
+        FormClosing += (_, e) => { if (updating || connectingWifi || webBusy || sendingProfile) { e.Cancel = true; return; } closing = true; timer.Stop(); CancelIcon(); profileSender.Cancel(); usb.Dispose(); wifi.Dispose(); };
         FormClosed += (_, _) => { timer.Dispose(); artwork.Image?.Dispose(); };
     }
 
@@ -229,7 +237,10 @@ public sealed class MainForm : Form
                 case "ping": Send(new { type = "pong", version = 1 }); break;
                 default:
                     mediaRevision++;
-                    try { notice.Text = await media.ExecuteAsync(command.Type) ? "Команда выполнена" : "Проигрыватель не подтвердил выполнение команды"; }
+                    try {
+                        var accepted = await media.ExecuteAsync(command.Type);
+                        notice.Text = media.LastResultMessage ?? (accepted ? "Команда выполнена" : "Проигрыватель не подтвердил выполнение команды");
+                    }
                     finally { mediaRevision++; }
                     break;
             }
@@ -299,6 +310,7 @@ public sealed class MainForm : Form
     private void PublishDashboard()
     {
         if (!dashboard.IsReady || closing) return;
+        EnsureProfileLoaded();
         dashboard.Publish(new {
             selectedId = mixer.Selected.Id,
             channels = mixer.Channels.Select(channel => new { id = channel.Id, name = channel.Name, volume = channel.Volume,
@@ -306,22 +318,48 @@ public sealed class MainForm : Form
                 iconUrl = dashboard.ImageUri(icons.Get(channel.Id, channel.Id == "master" ? null : mixerAudio.IconPath(channel.Id))) }).ToArray(),
             connection = new { connected = ready && active.IsOpen, mode = mode.SelectedIndex == 1 ? "wifi" : "usb", host = wifiHost.Text,
                 port = ports.SelectedItem as string ?? "", ports = ports.Items.Cast<string>().ToArray(), paired = wifiSettings is not null,
-                firmware = connectedFirmware, status = connection.Text, brightness = deviceBrightness },
+                firmware = connectedFirmware, status = connection.Text, brightness = deviceBrightness,
+                sleepSeconds = deviceSleepSeconds, hapticsEnabled = deviceHapticsEnabled,
+                hapticsAvailable = deviceHapticsAvailable, displaySleeping = deviceDisplaySleeping },
             media = new { title = state.Title, artist = state.Artist, playback = state.Playback, position = state.Position, duration = state.Duration },
-            busy = webBusy || updating || connectingWifi, notice = notice.Text
+            widgets = new { profile = widgetProfile, broker = new { host = widgetBroker.Host, port = widgetBroker.Port, username = widgetBroker.Username,
+                passwordSet = !string.IsNullOrEmpty(widgetBroker.Password) }, saved = profileStored, sending = sendingProfile,
+                applied = acknowledgedProfileHash == desiredProfileHash, hash = desiredProfileHash, deviceId = profileDeviceId },
+            busy = webBusy || updating || connectingWifi || sendingProfile, notice = notice.Text
         });
     }
 
     private async Task HandleDashboardCommandAsync(DashboardCommand command)
     {
-        bool exclusive = command.Action is "connect" or "disconnect" or "wifiPair" or "wifiConfigure" or "enableAp" or "ota";
-        if (exclusive && (webBusy || updating || connectingWifi)) { dashboard.Reply(command.RequestId, false, "Дождитесь завершения текущей операции."); return; }
+        bool exclusive = command.Action is "connect" or "disconnect" or "wifiPair" or "wifiConfigure" or "enableAp" or "ota" or "profileSave" or "profileSend";
+        if (exclusive && (webBusy || updating || connectingWifi || sendingProfile)) { dashboard.Reply(command.RequestId, false, "Дождитесь завершения текущей операции."); return; }
         if (exclusive) webBusy = true;
         try
         {
             PublishDashboard();
             switch (command.Action)
             {
+                case "profileSave": await SaveWidgetProfileAsync(command.Payload!); break;
+                case "profileSend": await SendWidgetProfileAsync(); break;
+                case "deviceSettings":
+                    if (!ready || !active.IsOpen) throw new IOException("Сначала подключите ручку.");
+                    if (deviceSleepSeconds is null || deviceHapticsEnabled is null || deviceHapticsAvailable is null)
+                        throw new IOException("Обновите прошивку ручки для настройки сна и вибрации.");
+                    if (command.HapticsEnabled == true && deviceHapticsEnabled != true && deviceHapticsAvailable != true)
+                        throw new IOException("Вибромотор на этой ручке недоступен.");
+                    active.Send(new { type = "device_settings", version = 1, sleepSeconds = command.SleepSeconds, hapticsEnabled = command.HapticsEnabled });
+                    break;
+                case "wake":
+                    if (!ready || !active.IsOpen) throw new IOException("Сначала подключите ручку.");
+                    if (deviceSleepSeconds is null || deviceDisplaySleeping is null) throw new IOException("Прошивка ручки не поддерживает управление сном.");
+                    active.Send(new { type = "wake", version = 1 });
+                    break;
+                case "hapticTest":
+                    if (!ready || !active.IsOpen) throw new IOException("Сначала подключите ручку.");
+                    if (deviceHapticsAvailable != true) throw new IOException("Вибромотор на этой ручке недоступен.");
+                    if (deviceHapticsEnabled != true) throw new IOException("Сначала включите вибрацию и сохраните настройки.");
+                    active.Send(new { type = "haptic_test", version = 1 });
+                    break;
                 case "brightness":
                     if (!ready || !active.IsOpen) throw new IOException("Сначала подключите ручку.");
                     if (deviceBrightness is null) throw new IOException("Обновите прошивку ручки до 0.7.1 или новее.");
@@ -427,17 +465,22 @@ public sealed class MainForm : Form
             await Task.Yield();
             if (!Current()) return;
             var reference = selected.Id == "master" ? null : mixerAudio.IconPath(selected.Id);
-            var icon = icons.Get(selected.Id, reference);
+            var icon = await Task.Run(() => icons.Get(selected.Id, reference), cancellation);
+            if (!Current()) return;
             if (!iconDelivery.NeedsSend(selected.Id, icon.Hash)) return;
+            var wire = IconWirePayload.Create(icon.Pixels, IconWirePayload.SupportsFirmware(connectedFirmware));
             var transfer = iconDelivery.BeginTransfer();
-            Send(new { type = "icon_begin", version = 1, target = selected.Id, value = icon.Hash, transfer, bytes = icon.Pixels.Length, width = AppIconService.Size, height = AppIconService.Size });
-            for (int offset = 0; offset < icon.Pixels.Length; offset += 768)
+            Send(new { type = "icon_begin", version = 1, target = selected.Id, value = icon.Hash, transfer, bytes = icon.Pixels.Length, width = AppIconService.Size, height = AppIconService.Size,
+                encoding = wire.Encoding, encodedBytes = wire.Data.Length });
+            for (int offset = 0; offset < wire.Data.Length; offset += 768)
             {
                 if (source is UsbConnection) await Task.Delay(12, cancellation);
-                else if (offset % (768 * 8) == 0) await Task.Delay(1, cancellation);
+                // Yield for UI commands/ACKs without paying Windows' ~15ms
+                // timer quantum on every eight Wi-Fi frames. TCP supplies backpressure.
+                else if (offset % (768 * 8) == 0) await Task.Yield();
                 if (!Current() || !iconDelivery.NeedsSend(selected.Id, icon.Hash)) return;
                 Send(new { type = "icon_chunk", version = 1, target = selected.Id, value = icon.Hash, transfer, offset,
-                    data = Convert.ToBase64String(icon.Pixels, offset, Math.Min(768, icon.Pixels.Length - offset)) });
+                    data = Convert.ToBase64String(wire.Data, offset, Math.Min(768, wire.Data.Length - offset)) });
             }
             if (Current()) Send(new { type = "icon_end", version = 1, target = selected.Id, value = icon.Hash, transfer });
         }
@@ -475,11 +518,14 @@ public sealed class MainForm : Form
 
     private void Disconnect(string message, bool manual = true)
     {
+        profileSender.Cancel(); acknowledgedProfileHash = "";
         CancelIcon();
         if (manual) wifiWanted = false;
         reconnectAfter = DateTime.UtcNow.AddSeconds(3);
         ready = false;
         deviceBrightness = null;
+        deviceSleepSeconds = null;
+        deviceHapticsEnabled = deviceHapticsAvailable = deviceDisplaySleeping = null;
         try { active.Dispose(); } catch (IOException) { }
         connect.Text = "Подключить"; ports.Enabled = true; connection.Text = message;
     }

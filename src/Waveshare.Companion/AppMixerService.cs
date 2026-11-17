@@ -71,6 +71,7 @@ public sealed class AppMixerService
                         try
                         {
                             if (session.State == AudioSessionState.AudioSessionStateExpired || session.IsSystemSoundsSession) continue;
+                            if (!WindowsMixerVisibility.IsVisible(session)) continue;
                             var pid = session.GetProcessID;
                             if (pid == 0) continue;
                             using var process = Process.GetProcessById((int)pid);

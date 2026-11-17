@@ -105,6 +105,14 @@ extern "C"
      */
     int iot_knob_get_count_value(knob_handle_t knob_handle);
 
+    /** Atomically consume signed detents since the previous drain.
+     * A/right is +1 and B/left is -1. Interrupt capture needs no callbacks.
+     * Stop discards pending detents but preserves count. Task context only.
+     * Optional registered callbacks run on the timer task, separately from this
+     * drain. Lifecycle APIs (create/delete/stop/resume) cannot be called from
+     * those callbacks: create returns NULL; the others return INVALID_STATE. */
+    int32_t iot_knob_take_delta(knob_handle_t knob_handle);
+
     /**
      * @brief Clear knob cout value to zero
      *

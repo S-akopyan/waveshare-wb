@@ -20,11 +20,13 @@ internal static class SystemIconRenderer
         else
         {
             using var blue = new SolidBrush(Color.FromArgb(59, 130, 246));
-            using var white = new SolidBrush(Color.FromArgb(250, 250, 250));
-            graphics.FillRectangle(blue, 45, 45, 100, 100); graphics.FillRectangle(white, 175, 45, 100, 100);
-            graphics.FillRectangle(white, 45, 175, 100, 100); graphics.FillRectangle(blue, 175, 175, 100, 100);
+            using var white = new Pen(Color.FromArgb(250, 250, 250), 12)
+                { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            graphics.FillEllipse(blue, 28, 28, 264, 264);
+            graphics.DrawPolygon(white, new PointF[] { new(94, 139), new(124, 139), new(163, 108), new(163, 212), new(124, 181), new(94, 181) });
+            graphics.DrawArc(white, 163, 128, 54, 64, -55, 110);
+            graphics.DrawArc(white, 168, 103, 84, 114, -52, 104);
         }
         return bitmap;
     }
 }
-

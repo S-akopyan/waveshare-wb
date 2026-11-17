@@ -24,4 +24,30 @@ public static class IconGeometry
         int width = Math.Max(1, (int)Math.Round(source.Width * scale)), height = Math.Max(1, (int)Math.Round(source.Height * scale));
         return new((canvas - width) / 2, (canvas - height) / 2, width, height);
     }
+
+    public static IconRectangle FitCircular(ReadOnlySpan<byte> alpha, int width, int height,
+        IconRectangle source, int canvas, int padding, double safeRadius)
+    {
+        if (alpha.Length != width * height || source.X < 0 || source.Y < 0 ||
+            source.X + source.Width > width || source.Y + source.Height > height ||
+            !double.IsFinite(safeRadius) || safeRadius <= 0) throw new ArgumentException("Invalid icon geometry.");
+        var destination = FitCentered(source, canvas, padding);
+        double sx = (double)destination.Width / source.Width, sy = (double)destination.Height / source.Height;
+        double center = canvas / 2.0, farthestSquared = 0;
+        for (int y = source.Y; y < source.Y + source.Height; y++)
+        for (int x = source.X; x < source.X + source.Width; x++)
+        {
+            if (alpha[y * width + x] < 16) continue;
+            double x0 = destination.X + (x - source.X) * sx - center;
+            double y0 = destination.Y + (y - source.Y) * sy - center;
+            double dx = Math.Max(Math.Abs(x0), Math.Abs(x0 + sx));
+            double dy = Math.Max(Math.Abs(y0), Math.Abs(y0 + sy));
+            farthestSquared = Math.Max(farthestSquared, dx * dx + dy * dy);
+        }
+        if (farthestSquared <= safeRadius * safeRadius) return destination;
+        double scale = safeRadius / Math.Sqrt(farthestSquared);
+        int fittedWidth = Math.Max(1, (int)Math.Floor(destination.Width * scale));
+        int fittedHeight = Math.Max(1, (int)Math.Floor(destination.Height * scale));
+        return new((canvas - fittedWidth) / 2, (canvas - fittedHeight) / 2, fittedWidth, fittedHeight);
+    }
 }

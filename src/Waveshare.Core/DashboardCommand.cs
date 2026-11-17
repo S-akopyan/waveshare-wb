@@ -4,14 +4,16 @@ using System.Text.Json;
 namespace Waveshare.Core;
 
 public sealed record DashboardCommand(string RequestId, string Action, string? Target = null, int Volume = 0,
-    string? Text = null, string? Host = null, string? Port = null, string? Ssid = null, string? Password = null, string? Key = null, string? Mode = null)
+    string? Text = null, string? Host = null, string? Port = null, string? Ssid = null, string? Password = null, string? Key = null, string? Mode = null, string? Payload = null,
+    int? SleepSeconds = null, bool? HapticsEnabled = null)
 {
+    public override string ToString() => $"DashboardCommand {{ RequestId = {RequestId}, Action = {Action} }}";
     public static bool IsTrustedOrigin(string source) => Uri.TryCreate(source, UriKind.Absolute, out var uri) &&
         uri.Scheme == "https" && uri.Host == "mediaknob.local" && uri.IsDefaultPort && uri.UserInfo.Length == 0;
 
     public static DashboardCommand? Parse(string json)
     {
-        if (json.Length > 8192) return null;
+        if (json.Length > 20000) return null;
         try
         {
             using var doc = JsonDocument.Parse(json); var root = doc.RootElement;
@@ -25,7 +27,14 @@ public sealed record DashboardCommand(string RequestId, string Action, string? T
             bool HostValid(string? host) => !string.IsNullOrWhiteSpace(host) && Uri.CheckHostName(host) != UriHostNameType.Unknown;
             switch (action)
             {
-                case "ready" or "refresh" or "disconnect" or "rescan" or "ota": return new(id, action);
+                case "ready" or "refresh" or "disconnect" or "rescan" or "ota" or "profileSend" or "wake" or "hapticTest": return new(id, action);
+                case "deviceSettings":
+                    return root.TryGetProperty("sleepSeconds", out var sleep) && sleep.ValueKind == JsonValueKind.Number && sleep.TryGetInt32(out var seconds) && seconds is 0 or 15 or 30 or 60 or 120 or 300 &&
+                        root.TryGetProperty("hapticsEnabled", out var haptics) && haptics.ValueKind is JsonValueKind.True or JsonValueKind.False
+                        ? new(id, action, SleepSeconds: seconds, HapticsEnabled: haptics.GetBoolean()) : null;
+                case "profileSave":
+                    return root.TryGetProperty("profile", out var profile) && profile.ValueKind == JsonValueKind.Object &&
+                        root.TryGetProperty("broker", out var broker) && broker.ValueKind == JsonValueKind.Object ? new(id, action, Payload: json) : null;
                 case "select" or "mute": return TargetValid() ? new(id, action, target) : null;
                 case "brightness":
                     return root.TryGetProperty("volume", out var brightness) && brightness.TryGetInt32(out var level) && level is >= 1 and <= 100 ? new(id, action, Volume: level) : null;

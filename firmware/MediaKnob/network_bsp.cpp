@@ -1,5 +1,7 @@
 #include "network_bsp.h"
 #include "icon_bsp.h"
+#include "widget_bsp.h"
+#include "power_bsp.h"
 #include <WiFi.h>
 #include <WebServer.h>
 #include <Preferences.h>
@@ -120,7 +122,7 @@ static void setupWeb()
   {
     if (!authorizeHttp()) { web.send(401, "text/plain", "Unauthorized"); return; }
     cJSON *info = cJSON_CreateObject();
-    cJSON_AddStringToObject(info, "firmware", "MediaKnob-0.8.5");
+    cJSON_AddStringToObject(info, "firmware", "MediaKnob-0.10.8");
     cJSON_AddStringToObject(info, "deviceId", WiFi.macAddress().c_str());
     cJSON_AddStringToObject(info, "chip", "esp32s3");
     iconDiagnostics(info);
@@ -129,6 +131,14 @@ static void setupWeb()
     const auto *partition = esp_ota_get_next_update_partition(NULL);
     cJSON_AddNumberToObject(info, "otaMaxSize", partition ? partition->size : 0);
     char *json = cJSON_PrintUnformatted(info); web.send(200, "application/json", json); cJSON_free(json); cJSON_Delete(info);
+  });
+  web.on("/profile", HTTP_GET, []()
+  {
+    if (!authorizeHttp()) { web.send(401, "text/plain", "Unauthorized"); return; }
+    web.sendHeader("Cache-Control", "no-store");
+    char *json = widgetSafeProfile();
+    if (!json) { web.send(503, "text/plain", "Profile unavailable"); return; }
+    web.send(200, "application/json; charset=utf-8", json); cJSON_free(json);
   });
   web.on("/update", HTTP_POST, []()
   {
@@ -143,6 +153,7 @@ static void setupWeb()
     {
       uploadAuthorized = authorizeHttp(); uploadSuccess = uploadStarted = false;
       if (!uploadAuthorized) return;
+      powerLoop(true);
       uploadStarted = Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH);
     }
     else if (upload.status == UPLOAD_FILE_WRITE && uploadStarted)
@@ -223,7 +234,12 @@ static void tcpLine()
     (const unsigned char *)deviceChallenge.c_str(), deviceChallenge.length(), digest);
   String deviceProof; deviceProof.reserve(64);
   for (auto byte : digest) { char part[3]; snprintf(part, sizeof(part), "%02x", byte); deviceProof += part; }
-  peer.printf("{\"type\":\"hello\",\"version\":1,\"authenticated\":true,\"proof\":\"%s\",\"firmware\":\"MediaKnob-0.8.5\"}\n", deviceProof.c_str());
+  cJSON *greeting = cJSON_CreateObject();
+  cJSON_AddStringToObject(greeting,"type","hello"); cJSON_AddNumberToObject(greeting,"version",1);
+  cJSON_AddBoolToObject(greeting,"authenticated",true); cJSON_AddStringToObject(greeting,"proof",deviceProof.c_str());
+  cJSON_AddStringToObject(greeting,"firmware","MediaKnob-0.10.8"); cJSON_AddNumberToObject(greeting,"brightness",powerBrightness());
+  powerAddState(greeting); char *greetingJson = cJSON_PrintUnformatted(greeting);
+  if (greetingJson) { peer.println(greetingJson); cJSON_free(greetingJson); } cJSON_Delete(greeting);
   if (apActive && WiFi.status() == WL_CONNECTED) { WiFi.softAPdisconnect(true); apActive = false; }
 }
 
@@ -302,14 +318,4 @@ bool networkApActive() { return apActive; }
 String networkApName() { return apName; }
 String networkApPassword() { return apPassword; }
 
-
-
-
-
-
-
-
-
-
-
-
+bool networkOtaActive() { return uploadStarted || rebootAt != 0; }

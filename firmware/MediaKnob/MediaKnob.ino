@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <esp_heap_caps.h>
+#include <esp_system.h>
 #include <math.h>
 #include <cJSON.h>
 #include "lcd_bsp.h"
@@ -10,7 +11,10 @@
 #include "freertos/queue.h"
 #include "network_bsp.h"
 #include "icon_bsp.h"
+#include "media_view.h"
 #include "touch_policy.h"
+#include "widget_bsp.h"
+#include "power_bsp.h"
 
 LV_FONT_DECLARE(media_font_18);
 
@@ -19,6 +23,9 @@ static bool stateFromWifi = false;
 static lv_obj_t *channelLabel;
 static lv_obj_t *playGlyph, *pauseGlyph;
 static lv_obj_t *transportMenu;
+static lv_obj_t *transportButtons[3];
+static constexpr int MediaButtonSize = 40, MediaButtonSpacing = 60, MediaButtonHitPadding = 10;
+static_assert(MediaButtonSize + 2 * MediaButtonHitPadding <= MediaButtonSpacing, "media hit zones must not overlap");
 static bool menuOpen = false, touchMoved = false;
 static bool swipeHandled = false;
 static lv_point_t touchOrigin;
@@ -28,7 +35,7 @@ static char mixerTarget[21] = "master";
 static bool mixerAvailable = false, selectionPending = false;
 static int selectionRequest = 0;
 static uint32_t selectionStarted = 0;
-static QueueHandle_t knobQueue;
+static knob_handle_t knob;
 static uint32_t lastState = 0, lastHello = 0;
 static bool hasState = false, online = false;
 static int currentVolume = -1;
@@ -41,15 +48,20 @@ static int displayBrightness = 78;
 
 static void hello(bool wifi = false)
 {
-  char message[140];
-  snprintf(message, sizeof(message), "{\"type\":\"hello\",\"version\":1,\"firmware\":\"MediaKnob-0.8.5\",\"brightness\":%d}", displayBrightness);
-  if (wifi) networkSend(message); else Serial.println(message);
+  cJSON *root = cJSON_CreateObject();
+  cJSON_AddStringToObject(root,"type","hello"); cJSON_AddNumberToObject(root,"version",1);
+  cJSON_AddStringToObject(root,"firmware","MediaKnob-0.10.8");
+  cJSON_AddNumberToObject(root,"brightness",displayBrightness); powerAddState(root);
+  char *message = cJSON_PrintUnformatted(root);
+  if (message) { if (wifi) networkSend(message); else Serial.println(message); cJSON_free(message); }
+  cJSON_Delete(root);
   lastHello = millis();
 }
 
 static void sendCommand(const char *type)
 {
   if (!online) return;
+  powerHaptic();
   char message[80]; snprintf(message, sizeof(message), "{\"type\":\"%s\"}", type);
   if (stateFromWifi) networkSend(message); else Serial.println(message);
 }
@@ -63,11 +75,13 @@ static void showMenu(bool visible)
 
 static void dispatchSwipe(TouchPolicy::Swipe direction)
 {
-  if (direction == TouchPolicy::Swipe::Up || direction == TouchPolicy::Swipe::Down)
-  { showMenu(direction == TouchPolicy::Swipe::Up); return; }
+  if (direction == TouchPolicy::Swipe::Down && menuOpen) { showMenu(false); powerHaptic(); return; }
+  if (widgetSwipe(direction)) { powerHaptic(); if (menuOpen) showMenu(false); return; }
+  if (direction == TouchPolicy::Swipe::Up) { if (!menuOpen) powerHaptic(); showMenu(true); return; }
   if (!online || selectionPending) return;
+  mediaViewSwipe(direction == TouchPolicy::Swipe::Left ? 1 : -1);
   selectionRequest = selectionRequest >= 2147483647 ? 1 : selectionRequest + 1;
-  selectionPending = true; selectionStarted = millis();
+  selectionPending = true; selectionStarted = millis(); powerHaptic();
   char message[120];
   snprintf(message, sizeof(message), "{\"type\":\"mixer_select\",\"delta\":%d,\"request\":%d}", direction == TouchPolicy::Swipe::Left ? 1 : -1, selectionRequest);
   if (stateFromWifi) networkSend(message); else Serial.println(message);
@@ -97,15 +111,22 @@ static void trackTouch(lv_event_t *event)
 
 static void onCenter(lv_event_t *event)
 {
-  if (selectionPending || touchMoved) return;
+  if (touchMoved) return;
+  if (!widgetMediaActive())
+  {
+    if (lv_event_get_code(event) == LV_EVENT_SHORT_CLICKED && TouchPolicy::tap(touchMoved, (uint32_t)(millis() - touchStarted))) { widgetTap(); powerHaptic(); }
+    return;
+  }
+  if (selectionPending) return;
   if (lv_event_get_code(event) == LV_EVENT_SHORT_CLICKED)
   {
     if (!TouchPolicy::tap(touchMoved, (uint32_t)(millis() - touchStarted))) return;
-    if (menuOpen) showMenu(false);
+    if (menuOpen) { showMenu(false); powerHaptic(); }
     else sendCommand("play_pause");
   }
   if (lv_event_get_code(event) == LV_EVENT_LONG_PRESSED && online && mixerAvailable)
   {
+    powerHaptic();
     char command[120]; snprintf(command, sizeof(command), "{\"type\":\"mixer_mute\",\"target\":\"%s\"}", mixerTarget);
     if (stateFromWifi) networkSend(command); else Serial.println(command);
   }
@@ -221,8 +242,9 @@ static void createUi()
   lv_obj_set_style_bg_color(lv_scr_act(), lv_color_hex(0x09090B), 0);
   lv_obj_set_style_text_color(lv_scr_act(), lv_color_hex(0xFAFAFA), 0);
   lv_obj_clear_flag(lv_scr_act(), LV_OBJ_FLAG_SCROLLABLE);
-  iconInit(lv_scr_act());
-  volumeArc = lv_arc_create(lv_scr_act());
+  mediaViewBegin(lv_scr_act());
+  iconInit(mediaViewContent());
+  volumeArc = lv_arc_create(mediaViewContent());
   lv_obj_set_size(volumeArc, 342, 342);
   lv_obj_center(volumeArc);
   lv_arc_set_rotation(volumeArc, 0);
@@ -236,6 +258,7 @@ static void createUi()
   lv_obj_set_style_arc_width(volumeArc, 8, LV_PART_INDICATOR);
   lv_obj_set_style_arc_color(volumeArc, lv_color_hex(0x27272A), LV_PART_MAIN);
   lv_obj_set_style_arc_color(volumeArc, lv_color_hex(0x3B82F6), LV_PART_INDICATOR);
+  mediaViewAttachArc(volumeArc);
   statusLabel = label("Ожидание ПК", 240, 32);
   lv_obj_set_style_text_color(statusLabel, lv_color_hex(0x3B82F6), 0);
   channelLabel = label("Общая громкость", 264, 117);
@@ -281,7 +304,9 @@ static void createUi()
   for (int i = 0; i < 3; i++)
   {
     auto *button = lv_btn_create(transportMenu);
-    lv_obj_set_size(button, 40, 40);
+    transportButtons[i] = button;
+    lv_obj_set_size(button, MediaButtonSize, MediaButtonSize);
+    lv_obj_set_ext_click_area(button, MediaButtonHitPadding);
     lv_obj_set_pos(button, 30 + i * 60, i == 1 ? 54 : 36);
     lv_obj_set_style_bg_color(button, lv_color_hex(i == 1 ? 0x3B82F6 : 0x18181B), 0);
     lv_obj_set_style_bg_opa(button, i == 1 ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
@@ -342,6 +367,17 @@ static void processLine(const char *line, bool fromWifi = false)
   const auto *version = cJSON_GetObjectItemCaseSensitive(root, "version");
   if (!cJSON_IsNumber(version) || version->valuedouble != 1) { cJSON_Delete(root); return; }
   if (!fromWifi && networkHandleUsb(root)) { cJSON_Delete(root); return; }
+  int powerCommand = powerReceive(root);
+  if (powerCommand)
+  {
+    hello(fromWifi); powerTakeChanged();
+    cJSON_Delete(root); return;
+  }
+  if (widgetReceive(root, fromWifi))
+  {
+    if (!widgetMediaActive() && menuOpen) showMenu(false);
+    cJSON_Delete(root); return;
+  }
   if (iconReceive(root, fromWifi)) { cJSON_Delete(root); return; }
   if (strcmp(type, "hello") == 0) hello(fromWifi);
   if (strcmp(type, "brightness") == 0)
@@ -352,9 +388,9 @@ static void processLine(const char *line, bool fromWifi = false)
       if (displayBrightness != value->valueint)
       {
         displayBrightness = value->valueint;
-        setUpdutySubdivide((displayBrightness * 255 + 50) / 100);
         displaySettings.putUChar("brightness", displayBrightness);
       }
+      powerSetBrightness(displayBrightness);
       hello(fromWifi);
     }
   }
@@ -367,17 +403,18 @@ static void processLine(const char *line, bool fromWifi = false)
     bool validId = !strcmp(id, "master") || (strlen(id) == 20 && !strncmp(id, "app:", 4));
     if (validId && strcmp(id, "master")) for (int i = 4; i < 20; i++) if (!isxdigit((unsigned char)id[i])) validId = false;
     if (!validId) { cJSON_Delete(root); return; }
-    strlcpy(mixerTarget, id, sizeof(mixerTarget)); iconSetTarget(mixerTarget);
+    strlcpy(mixerTarget, id, sizeof(mixerTarget));
+    mediaViewState(id, stringValue(root, "title", ""), stringValue(root, "artist", ""), stringValue(root, "playback", "Closed"));
+    iconSetTarget(mixerTarget);
     const auto *available = cJSON_GetObjectItemCaseSensitive(root, "mixerAvailable");
     mixerAvailable = available ? cJSON_IsTrue(available) : true;
     setChangedText(channelLabel, stringValue(root, "mixerName", "Общая громкость"));
     const auto *volume = cJSON_GetObjectItemCaseSensitive(root, "volume");
     currentVolume = cJSON_IsNumber(volume) ? constrain(volume->valueint, 0, 100) : -1;
     muted = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "muted"));
-    lv_arc_set_value(volumeArc, max(0, currentVolume));
+    mediaViewVolume(mixerTarget, currentVolume, muted);
     if (currentVolume >= 0) lv_label_set_text_fmt(volumeLabel, "%d%%", currentVolume);
     else lv_label_set_text(volumeLabel, "--");
-    lv_obj_set_style_arc_color(volumeArc, lv_color_hex(muted ? 0x1D4ED8 : 0x3B82F6), LV_PART_INDICATOR);
     const char *playback = stringValue(root, "playback", "Closed");
     setPlaybackGlyph(!strcmp(playback, "Playing"));
     bool closed = strcmp(playback, "Closed") == 0;
@@ -401,7 +438,7 @@ static void processLine(const char *line, bool fromWifi = false)
   }
   if (strcmp(type, "ping") == 0)
   {
-    char response[350]; snprintf(response, sizeof(response), "{\"type\":\"pong\",\"version\":1,\"firmware\":\"MediaKnob-0.8.5\",\"online\":%s,\"volume\":%d,\"uptime\":%lu,\"mixerId\":\"%s\",\"iconHash\":\"%s\"}", online ? "true" : "false", currentVolume, (unsigned long)millis(), mixerTarget, iconCurrentHash());
+    char response[350]; snprintf(response, sizeof(response), "{\"type\":\"pong\",\"version\":1,\"firmware\":\"MediaKnob-0.10.8\",\"online\":%s,\"volume\":%d,\"uptime\":%lu,\"mixerId\":\"%s\",\"iconHash\":\"%s\"}", online ? "true" : "false", currentVolume, (unsigned long)millis(), mixerTarget, iconCurrentHash());
     if (fromWifi) networkSend(response); else Serial.println(response);
   }
   cJSON_Delete(root);
@@ -427,9 +464,6 @@ static void readSerial()
   }
 }
 
-static void knobLeft(void *, void *) { const int8_t delta = -2; xQueueSend(knobQueue, &delta, 0); }
-static void knobRight(void *, void *) { const int8_t delta = 2; xQueueSend(knobQueue, &delta, 0); }
-
 void setup()
 {
   // Hardware USB is bursty: a Unicode metadata frame can be much larger than
@@ -440,17 +474,15 @@ void setup()
   Touch_Init();
   lcd_lvgl_Init();
   createUi();
+  widgetBegin();
   displaySettings.begin("display", false);
   displayBrightness = constrain(displaySettings.getUChar("brightness", 78), 1, 100);
   lcd_bl_pwm_bsp_init((displayBrightness * 255 + 50) / 100);
+  powerBegin(displayBrightness);
   networkBegin();
-  knobQueue = xQueueCreate(32, sizeof(int8_t));
-  assert(knobQueue);
   knob_config_t config = { .gpio_encoder_a = 8, .gpio_encoder_b = 7 };
-  const auto knob = iot_knob_create(&config);
+  knob = iot_knob_create(&config);
   assert(knob);
-  ESP_ERROR_CHECK(iot_knob_register_cb(knob, KNOB_LEFT, knobLeft, NULL));
-  ESP_ERROR_CHECK(iot_knob_register_cb(knob, KNOB_RIGHT, knobRight, NULL));
   hello();
 }
 
@@ -459,6 +491,7 @@ void loop()
   if (menuOpen && (uint32_t)(millis() - menuLastUsed) > 6000) showMenu(false);
   readSerial();
   networkLoop();
+  widgetLoop();
   if (hasState && (uint32_t)(millis() - lastState) > 5000 && online)
   {
     online = false;
@@ -467,15 +500,19 @@ void loop()
     lv_label_set_text(titleLabel, "Ожидание приложения");
     lv_label_set_text(artistLabel, "Подключитесь по USB или Wi-Fi");
     lv_label_set_text(volumeLabel, "--");
-    lv_arc_set_value(volumeArc, 0);
+    mediaViewVolume(mixerTarget, 0, false);
     lv_bar_set_value(progressBar, 0, LV_ANIM_OFF);
     hideReadouts();
   }
   if (!online && (uint32_t)(millis() - lastHello) >= 2000) hello();
-  int8_t delta;
-  int combined = 0;
-  while (xQueueReceive(knobQueue, &delta, 0) == pdTRUE) combined += delta;
+  // GPIO interrupts accumulate pulses independently of display/network work.
+  // Drain once, preserving the existing two volume points per detent.
+  int combined = iot_knob_take_delta(knob) * 2;
+  bool hadKnob = combined != 0;
+  if (hadKnob && !powerKnobInput()) combined = 0;
+  if (combined != 0) powerHaptic();
   if (selectionPending && (uint32_t)(millis() - selectionStarted) > 3000) selectionPending = false;
+  if (combined != 0 && widgetRotate(combined)) combined = 0;
   if (online && mixerAvailable && !selectionPending && combined != 0)
   {
     char command[120]; snprintf(command, sizeof(command), "{\"type\":\"mixer_volume_delta\",\"target\":\"%s\",\"delta\":%d}", mixerTarget, constrain(combined, -100, 100));
@@ -485,7 +522,7 @@ void loop()
   if ((uint32_t)(millis() - lastNetworkUi) > 1000)
   {
     lastNetworkUi = millis();
-    if (!online && networkApActive())
+    if (!online && networkApActive() && widgetMediaActive())
     {
       // Setup credentials remain available only when provisioning, never in mixer mode.
       lv_obj_clear_flag(statusLabel, LV_OBJ_FLAG_HIDDEN);
@@ -499,7 +536,10 @@ void loop()
       setChangedText(artistLabel, ("Пароль: " + networkApPassword()).c_str());
     }
   }
+  powerLoop(networkApActive() || networkOtaActive());
+  mediaViewLoop();
   lv_timer_handler();
+  if (powerTakeChanged()) { hello(); hello(true); }
   delay(5);
 }
 
@@ -507,6 +547,25 @@ void companionReceiveNetworkLine(const char *line) { processLine(line, true); }
 
 void companionUiDiagnostics(cJSON *root)
 {
+  widgetDiagnostics(root);
+  mediaViewDiagnostics(root);
+  powerDiagnostics(root);
+  cJSON_AddNumberToObject(root, "displayRotation", lcd_rotation_degrees());
+  const auto displayStats = lcd_render_stats();
+  cJSON_AddNumberToObject(root, "displayFrameCount", displayStats.framePublishCount);
+  cJSON_AddNumberToObject(root, "displayDmaTransfers", displayStats.dmaTransfers);
+  cJSON_AddNumberToObject(root, "displayFlushErrors", displayStats.flushErrors);
+  cJSON_AddNumberToObject(root, "displayLastFlushCount", displayStats.lastFlushCount);
+  cJSON_AddNumberToObject(root, "displayLastFrameUs", displayStats.lastFrameUs);
+  cJSON_AddNumberToObject(root, "displayLastPublishUs", displayStats.lastPublishUs);
+  cJSON_AddNumberToObject(root, "displayMaxPublishUs", displayStats.maxPublishUs);
+  cJSON_AddNumberToObject(root, "knobCount", knob ? iot_knob_get_count_value(knob) : 0);
+  cJSON_AddNumberToObject(root, "resetReason", esp_reset_reason());
+  cJSON_AddNumberToObject(root, "uptime", millis());
+  cJSON_AddNumberToObject(root, "freeHeap", ESP.getFreeHeap());
+  cJSON_AddNumberToObject(root, "freePsram", ESP.getFreePsram());
+  cJSON_AddNumberToObject(root, "minFreeHeap", ESP.getMinFreeHeap());
+  cJSON_AddNumberToObject(root, "loopStackFree", uxTaskGetStackHighWaterMark(nullptr));
   cJSON_AddNumberToObject(root, "arcRotation", ((lv_arc_t *)volumeArc)->rotation);
   cJSON_AddNumberToObject(root, "arcStart", lv_arc_get_bg_angle_start(volumeArc));
   cJSON_AddNumberToObject(root, "arcEnd", lv_arc_get_bg_angle_end(volumeArc));
@@ -516,16 +575,9 @@ void companionUiDiagnostics(cJSON *root)
   cJSON_AddNumberToObject(root, "arcIndicatorEnd", lv_arc_get_angle_end(volumeArc));
   cJSON_AddNumberToObject(root, "brightness", displayBrightness);
   cJSON_AddBoolToObject(root, "transportMenuVisible", menuOpen);
+  lv_area_t clickArea;
+  lv_obj_get_click_area(transportButtons[0], &clickArea);
+  cJSON_AddNumberToObject(root, "mediaButtonSize", lv_obj_get_width(transportButtons[0]));
+  cJSON_AddNumberToObject(root, "mediaButtonHitSize", lv_area_get_width(&clickArea));
   cJSON_AddNumberToObject(root, "arcColor", lv_color_to32(lv_obj_get_style_arc_color(volumeArc, LV_PART_INDICATOR)) & 0xffffff);
 }
-
-
-
-
-
-
-
-
-
-
-

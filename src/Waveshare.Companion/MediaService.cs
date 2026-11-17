@@ -8,6 +8,7 @@ public sealed record MediaState(string Title, string Artist, string Playback, st
 public sealed class MediaService
 {
     public Action<string>? Diagnostics { get; set; }
+    public string? LastResultMessage { get; private set; }
     private GlobalSystemMediaTransportControlsSessionManager? manager;
     private readonly SemaphoreSlim gate = new(1, 1);
     private readonly PlaybackIntent intent = new();
@@ -60,13 +61,30 @@ public sealed class MediaService
     public async Task<bool> ExecuteAsync(string command)
     {
         await gate.WaitAsync();
-        try { return await ExecuteCoreAsync(command); }
+        try { LastResultMessage = null; return await ExecuteCoreAsync(command); }
         finally { gate.Release(); }
     }
 
     private async Task<bool> ExecuteCoreAsync(string command)
     {
         var session = Session;
+        if (command is "next" or "previous")
+        {
+            intent.Reset();
+            var route = await MediaSkipRouter.SendAsync(command, async requested =>
+            {
+                if (session is null) return false;
+                try { return requested == "next" ? await session.TrySkipNextAsync() : await session.TrySkipPreviousAsync(); }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException) { return false; }
+            }, WindowsMediaKeys.Send);
+            LastResultMessage = route switch {
+                MediaSkipRoute.Session => "Команда передана проигрывателю",
+                MediaSkipRoute.SystemKey => command == "next" ? "Windows отправлена медиаклавиша «Далее»" : "Windows отправлена медиаклавиша «Назад»",
+                _ => "Windows не приняла медиакоманду"
+            };
+            Diagnostics?.Invoke($"skip={command}, route={route}");
+            return route != MediaSkipRoute.Unavailable;
+        }
         if (session is null) return false;
         var info = session.GetPlaybackInfo();
         var controls = info.Controls;
@@ -94,11 +112,6 @@ public sealed class MediaService
             return false;
         }
         intent.Reset();
-        return command switch
-        {
-            "next" when controls.IsNextEnabled => await session.TrySkipNextAsync(),
-            "previous" when controls.IsPreviousEnabled => await session.TrySkipPreviousAsync(),
-            _ => false
-        };
+        return false;
     }
 }

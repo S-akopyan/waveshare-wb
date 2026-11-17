@@ -1,0 +1,40 @@
+const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
+const source = fs.readFileSync(path.join(__dirname, '../MediaKnob/power_policy.h'), 'utf8');
+function compile(name,args) {
+  const start=source.indexOf('{',source.indexOf(` ${name}(`)); let depth=1,end=start+1;
+  for(;depth;end++){if(source[end]==='{')depth++;if(source[end]==='}')depth--;}
+  const body=source.slice(start+1,end-1).replace(/\(uint32_t\)\(now - (p\.\w+)\)/g,'((now - $1) >>> 0)').replace(/\(uint32_t\)/g,'');
+  return new Function(...args,body);
+}
+const valid=compile('powerTimeoutAllowed',['seconds']);
+const idleRaw=compile('powerIdleDue',['p','now','inhibited']);
+const idle=(...args)=>!!idleRaw(...args);
+const touch=compile('powerPolicyTouch',['p','pressed','now']);
+const knob=compile('powerPolicyKnob',['p','now']);
+const fresh=()=>({lastInput:100,lastKnob:0,sleepSeconds:60,sleeping:false,touchActive:false,swallowTouch:false,swallowKnob:false});
+for(const seconds of [0,15,30,60,120,300])assert.equal(valid(seconds),true);
+for(const seconds of [-1,1,14,16,600])assert.equal(valid(seconds),false);
+let p=fresh();assert.equal(idle(p,60099,false),false);assert.equal(idle(p,60100,false),true);
+assert.equal(idle(p,60100,true),false,'AP/OTA inhibits sleep');
+p.sleepSeconds=0;assert.equal(idle(p,999999,false),false,'disabled sleep');
+p=fresh();touch(p,true,60090);assert.equal(idle(p,999999,false),false,'held contact cannot sleep');
+p=fresh();p.sleeping=true;assert.equal(touch(p,true,60100),false,'first touch only wakes');
+assert.equal(p.sleeping,false);assert.equal(touch(p,true,60500),false,'entire held contact consumed');
+assert.equal(knob(p,60501),false,'knob while wake contact also consumed');
+assert.equal(touch(p,false,60600),false,'wake release cannot click');
+assert.equal(knob(p,60650),false,'wake-contact ring burst stays consumed after contact release');
+assert.equal(touch(p,true,60900),true,'next contact works');
+p=fresh();p.sleeping=true;assert.equal(knob(p,60100),false);assert.equal(knob(p,60150),false);
+assert.equal(knob(p,60300),false,'ongoing burst consumed');assert.equal(knob(p,60500),true,'new burst after quiet gap works');
+p=fresh();p.lastInput=0xfffffff0;p.sleepSeconds=15;assert.equal(idle(p,20,false),false);assert.equal(idle(p,16000,false),true,'timer wrap');
+p=fresh();p.sleeping=true;knob(p,0xfffffff0);assert.equal(knob(p,20),false);assert.equal(knob(p,300),true,'burst timer wrap');
+const lcd=fs.readFileSync(path.join(__dirname,'../MediaKnob/lcd_bsp.c'),'utf8');
+assert.match(lcd,/if \(powerDisplaySleeping\(\)\) \{\s*frame_flushes = 0;\s*lv_disp_flush_ready\(drv\);\s*return;\s*\}/,'sleep discards staged frame and releases LVGL without DMA');
+assert.match(lcd,/getTouch\(&tp_x,&tp_y\);\s*if \(!powerTouchInput/,'touch polling runs before wake filter even asleep');
+const main=fs.readFileSync(path.join(__dirname,'../MediaKnob/MediaKnob.ino'),'utf8');
+assert.match(main,/displaySettings\.putUChar\("brightness", displayBrightness\);\s*}\s*powerSetBrightness\(displayBrightness\);/,'same-value brightness must still wake');
+const implementation=fs.readFileSync(path.join(__dirname,'../MediaKnob/power_bsp.cpp'),'utf8');
+assert.match(implementation,/input\.sleepSeconds = 30/,'default sleep is30s');
+assert.doesNotMatch(implementation,/Wire\.begin|i2c_driver_install|i2c_new_master_bus/);
+assert.match(implementation,/i2c_master_write_read_device\(I2C_NUM_0, 0x5a/);
+console.log('Power policy source tests passed: allowed/disabled timeouts, AP/OTA inhibit, held contact, complete wake contact/burst consumption, cross-input wake protection, wrap; touch polling and SPI suppression; existing legacy I2C only.');

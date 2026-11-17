@@ -1,7 +1,18 @@
 #include "lcd_bsp.h"
 #include "esp_lcd_sh8601.h"
 #include "lcd_config.h"
+#include "lcd_rotation.h"
+#include "lcd_frame.h"
+#include "esp_heap_caps.h"
 #include "cst816.h"
+#include "power_bsp.h"
+static SemaphoreHandle_t lcd_dma_ready = NULL;
+static lv_color_t *lcd_frame = NULL;
+static lv_color_t *lcd_dma_buffer = NULL;
+static int frame_x1, frame_y1, frame_x2, frame_y2;
+static uint32_t frame_started_us, frame_flushes;
+static lcd_render_stats_t render_stats;
+static bool lcd_publish_frame(esp_lcd_panel_handle_t panel);
 static SemaphoreHandle_t lvgl_mux = NULL; //mutex semaphores
 #define LCD_HOST    SPI2_HOST
 
@@ -198,11 +209,8 @@ static const sh8601_lcd_init_cmd_t lcd_init_cmds[] =
   {0x21, (uint8_t[]){0x00}, 1, 0},
   {0x11, (uint8_t[]){0x00}, 1, 120},
   {0x29, (uint8_t[]){0x00}, 1, 0},
-#ifdef EXAMPLE_Rotate_90
-  {0x36, (uint8_t[]){0x60}, 1, 0},
-#else
+  // Native panel addressing; MADCTL D7 is reserved on the SH8601.
   {0x36, (uint8_t[]){0x00}, 1, 0},
-#endif
 };
 
 void lcd_lvgl_Init(void)
@@ -248,14 +256,28 @@ void lcd_lvgl_Init(void)
   //ESP_ERROR_CHECK_WITHOUT_ABORT(esp_lcd_panel_disp_on_off(panel_handle, true));
 
   lv_init();
+  // Whole images belong in PSRAM, never the limited internal DMA heap.
+  lcd_frame = heap_caps_calloc(EXAMPLE_LCD_H_RES * EXAMPLE_LCD_V_RES,
+                              sizeof(lv_color_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  assert(lcd_frame);
+  lcd_dma_ready = xSemaphoreCreateBinary();
+  assert(lcd_dma_ready);
+  xSemaphoreGive(lcd_dma_ready);
   lv_color_t *buf1 = heap_caps_malloc(EXAMPLE_LCD_H_RES * EXAMPLE_LVGL_BUF_HEIGHT * sizeof(lv_color_t), MALLOC_CAP_DMA);
   assert(buf1);
   lv_color_t *buf2 = heap_caps_malloc(EXAMPLE_LCD_H_RES * EXAMPLE_LVGL_BUF_HEIGHT * sizeof(lv_color_t), MALLOC_CAP_DMA);
   assert(buf2);
-  lv_disp_draw_buf_init(&disp_buf, buf1, buf2, EXAMPLE_LCD_H_RES * EXAMPLE_LVGL_BUF_HEIGHT);
+  // Keep the second existing allocation exclusively for DMA. Even on a DMA
+  // timeout, LVGL may safely reuse buf1 without changing the in-flight source.
+  lcd_dma_buffer = buf2;
+  lv_disp_draw_buf_init(&disp_buf, buf1, NULL, EXAMPLE_LCD_H_RES * EXAMPLE_LVGL_BUF_HEIGHT);
   lv_disp_drv_init(&disp_drv);
   disp_drv.hor_res = EXAMPLE_LCD_H_RES;
   disp_drv.ver_res = EXAMPLE_LCD_V_RES;
+  // LVGL 8 reverses each existing partial DMA buffer in place for 180 degrees.
+  // It also maps native touch coordinates into the rotated UI automatically.
+  disp_drv.sw_rotate = 1;
+  disp_drv.rotated = LV_DISP_ROT_180;
   disp_drv.flush_cb = example_lvgl_flush_cb;
   disp_drv.rounder_cb = example_lvgl_rounder_cb;
   disp_drv.draw_buf = &disp_buf;
@@ -334,20 +356,97 @@ static void example_increase_lvgl_tick(void *arg)
 }
 static bool example_notify_lvgl_flush_ready(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_io_event_data_t *edata, void *user_ctx)
 {
-  lv_disp_drv_t *disp_driver = (lv_disp_drv_t *)user_ctx;
-  lv_disp_flush_ready(disp_driver);
-  return false;
+  // Only the dedicated DMA buffer is released here, never LVGL's refresh.
+  BaseType_t awakened = pdFALSE;
+  xSemaphoreGiveFromISR(lcd_dma_ready, &awakened);
+  return awakened == pdTRUE;
 }
+
+static bool lcd_publish_frame(esp_lcd_panel_handle_t panel)
+{
+  const int width = frame_x2 - frame_x1 + 1;
+  const uint32_t started = (uint32_t)esp_timer_get_time();
+  bool ok = true;
+  // The official board schematic leaves LCD_TE unconnected. Staging removes
+  // render gaps and publishes top-to-bottom, but cannot guarantee atomic scan.
+  for (int y = frame_y1; y <= frame_y2;) {
+    int rows = frame_y2 - y + 1;
+    if (rows > EXAMPLE_LVGL_BUF_HEIGHT) rows = EXAMPLE_LVGL_BUF_HEIGHT;
+    // Never overwrite a source while DMA owns it, including after a timeout.
+    if (xSemaphoreTake(lcd_dma_ready, pdMS_TO_TICKS(LCD_DMA_TIMEOUT_MS)) != pdTRUE) {
+      ok = false;
+      break;
+    }
+    for (int row = 0; row < rows; ++row) {
+      memcpy(lcd_dma_buffer + row * width,
+             lcd_frame + (y + row) * EXAMPLE_LCD_H_RES + frame_x1,
+             width * sizeof(lv_color_t));
+    }
+    esp_err_t error = esp_lcd_panel_draw_bitmap(panel, frame_x1, y,
+                                               frame_x2 + 1, y + rows, lcd_dma_buffer);
+    if (error != ESP_OK) {
+      // Submission failed: no color completion callback owns this token.
+      xSemaphoreGive(lcd_dma_ready);
+      ESP_LOGE("lcd", "frame DMA submit failed: %s", esp_err_to_name(error));
+      ok = false;
+      break;
+    }
+    render_stats.dmaTransfers++;
+    y += rows;
+  }
+  if (ok) {
+    if (xSemaphoreTake(lcd_dma_ready, pdMS_TO_TICKS(LCD_DMA_TIMEOUT_MS)) == pdTRUE)
+      xSemaphoreGive(lcd_dma_ready);
+    else ok = false;
+  }
+  render_stats.lastPublishUs = (uint32_t)esp_timer_get_time() - started;
+  if (render_stats.lastPublishUs > render_stats.maxPublishUs)
+    render_stats.maxPublishUs = render_stats.lastPublishUs;
+  if (ok) render_stats.framePublishCount++;
+  else render_stats.flushErrors++;
+  return ok;
+}
+
 static void example_lvgl_flush_cb(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *color_map)
 {
-  esp_lcd_panel_handle_t panel_handle = (esp_lcd_panel_handle_t) drv->user_data;
-  const int offsetx1 = area->x1;
-  const int offsetx2 = area->x2;
-  const int offsety1 = area->y1;
-  const int offsety2 = area->y2;
-
-  esp_lcd_panel_draw_bitmap(panel_handle, offsetx1, offsety1, offsetx2 + 1, offsety2 + 1, color_map);
+  if (powerDisplaySleeping()) {
+    frame_flushes = 0;
+    lv_disp_flush_ready(drv);
+    return;
+  }
+  if (frame_flushes == 0) {
+    frame_started_us = (uint32_t)esp_timer_get_time();
+    frame_x1 = area->x1; frame_x2 = area->x2;
+    frame_y1 = area->y1; frame_y2 = area->y2;
+  } else {
+    if (area->x1 < frame_x1) frame_x1 = area->x1;
+    if (area->x2 > frame_x2) frame_x2 = area->x2;
+    if (area->y1 < frame_y1) frame_y1 = area->y1;
+    if (area->y2 > frame_y2) frame_y2 = area->y2;
+  }
+  frame_flushes++;
+  lcdFrameCopy((uint16_t *)lcd_frame, EXAMPLE_LCD_H_RES,
+               area->x1, area->y1, area->x2, area->y2, (const uint16_t *)color_map);
+  if (lv_disp_flush_is_last(drv)) {
+    if (!lcd_publish_frame((esp_lcd_panel_handle_t)drv->user_data)) {
+      // Retain the entire dirty union for the next refresh, so failed stripes
+      // get repaired even when the next LVGL invalidation is a small region.
+      lv_disp_flush_ready(drv);
+      return;
+    }
+    render_stats.lastFlushCount = frame_flushes;
+    render_stats.lastFrameUs = (uint32_t)esp_timer_get_time() - frame_started_us;
+    frame_flushes = 0;
+  }
+  // All input pixels have been copied, and DMA uses a separate allocation.
+  lv_disp_flush_ready(drv);
 }
+
+lcd_render_stats_t lcd_render_stats(void)
+{
+  return render_stats;
+}
+
 void example_lvgl_rounder_cb(struct _lv_disp_drv_t *disp_drv, lv_area_t *area)
 {
   uint16_t x1 = area->x1;
@@ -367,19 +466,11 @@ static void example_lvgl_touch_cb(lv_indev_drv_t *drv, lv_indev_data_t *data)
 {
   uint16_t tp_x,tp_y;
   uint8_t win = getTouch(&tp_x,&tp_y);
+  if (!powerTouchInput(win != 0)) { data->state = LV_INDEV_STATE_RELEASED; return; }
   if (win)
   {
-    #ifdef EXAMPLE_Rotate_90
-      data->point.x = tp_y;
-      data->point.y = (EXAMPLE_LCD_V_RES - tp_x);
-    #else
-      data->point.x = tp_x;
-      data->point.y = tp_y;
-    #endif
-    if(data->point.x > EXAMPLE_LCD_H_RES)
-    data->point.x = EXAMPLE_LCD_H_RES;
-    if(data->point.y > EXAMPLE_LCD_V_RES)
-    data->point.y = EXAMPLE_LCD_V_RES;
+    data->point.x = lcdTouchCoordinate(tp_x, EXAMPLE_LCD_H_RES);
+    data->point.y = lcdTouchCoordinate(tp_y, EXAMPLE_LCD_V_RES);
     data->state = LV_INDEV_STATE_PRESSED;
     //ESP_LOGE("TP","(%d,%d)",data->point.x,data->point.y);
   }
@@ -387,4 +478,18 @@ static void example_lvgl_touch_cb(lv_indev_drv_t *drv, lv_indev_data_t *data)
   {
     data->state = LV_INDEV_STATE_RELEASED;
   }
+}
+
+uint16_t lcd_rotation_degrees(void)
+{
+  return LCD_ROTATION_DEGREES;
+}
+
+bool lcd_set_display_sleep(bool sleeping)
+{
+  lv_disp_t *display = lv_disp_get_default();
+  if (!display || !display->driver || !display->driver->user_data) return false;
+  // SH8601 disp_on_off uses esp_lcd_panel_io_tx_param. The IDF contract
+  // drains pending color DMA transactions before issuing this command.
+  return esp_lcd_panel_disp_on_off((esp_lcd_panel_handle_t)display->driver->user_data, !sleeping) == ESP_OK;
 }
