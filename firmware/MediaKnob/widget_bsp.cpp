@@ -1,31 +1,34 @@
 #include "widget_bsp.h"
 #include "widget_mqtt.h"
 #include "widget_alice.h"
+#include "honeycomb.h"
 #include "widget_codec.h"
 #include "widget_pending.h"
 #include "power_bsp.h"
 #include "ui_motion.h"
 #include "widget_icons.h"
 #include "network_bsp.h"
+#include <FFat.h>
 #include <Preferences.h>
 #include <esp_heap_caps.h>
+#include <esp_partition.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/sha256.h>
 #include <math.h>
 
 LV_FONT_DECLARE(media_font_18);
-static const size_t ProfileLimit = 12288;
+static const size_t ProfileLimit = 128 * 1024;
 static Preferences store;
 static WidgetProfile *profile;
 static char profileHash[17] = "";
 static char *profileJson;
 static uint32_t generation = 1;
-static bool available[48], brokerConnected, profilePersisted, codecVerified;
-static double values[48];
-static WidgetPendingTarget pendingTargets[48];
-static int8_t toggleStates[48];
+static bool available[WidgetCardLimit], brokerConnected, profilePersisted, codecVerified;
+static double values[WidgetCardLimit];
+static WidgetPendingTarget pendingTargets[WidgetCardLimit];
+static int8_t toggleStates[WidgetCardLimit];
 static int activeCard = -1, groupCard = -1, selection;
-static int entries[49], entryCount;
+static int entries[WidgetCardLimit], entryCount;
 static bool launcherOpen;
 static lv_obj_t *overlay, *content, *heading, *caption, *readout, *hint, *symbol, *leafArc;
 static constexpr int SymbolSize = 200, GlyphScale = 2, SymbolBorder = 1;
@@ -252,9 +255,13 @@ static bool validate(const char *json, size_t size, WidgetProfile &out)
     const char *room = text(root, "room"), *start = text(root, "start");
     if (!utf8(room, 1, 48) || !identifier(start)) return false;
     if (!percent(root, "encoderStepPercent", out.encoderStepPercent)) return false;
+    const auto *overviewTextSize = field(root, "overviewTextSize");
+    if (overviewTextSize && (!cJSON_IsNumber(overviewTextSize) ||
+        (overviewTextSize->valuedouble != 16 && overviewTextSize->valuedouble != 18 && overviewTextSize->valuedouble != 22))) return false;
+    out.overviewTextSize = overviewTextSize ? overviewTextSize->valueint : 18;
     strlcpy(out.room, room, sizeof(out.room)); strlcpy(out.start, start, sizeof(out.start));
     const auto *cards = field(root, "cards"), *broker = field(root, "broker");
-    if (!cJSON_IsArray(cards) || cJSON_GetArraySize(cards) < 1 || cJSON_GetArraySize(cards) > 48 ||
+    if (!cJSON_IsArray(cards) || cJSON_GetArraySize(cards) < 1 || cJSON_GetArraySize(cards) > WidgetCardLimit ||
         !cJSON_IsObject(broker)) return false;
     const char *credential=optionalText(broker,"aliceCredential","");
     if (!credential || strlen(credential)>1080 ||
@@ -301,6 +308,12 @@ static bool validate(const char *json, size_t size, WidgetProfile &out)
       strlcpy(card.name, name, sizeof(card.name)); strlcpy(card.icon, icon, sizeof(card.icon));
       strlcpy(card.device, device, sizeof(card.device)); strlcpy(card.control, control, sizeof(card.control));
       strlcpy(card.unit, unit, sizeof(card.unit));
+      const auto *demo=field(item,"demoInitialOn");
+      if(demo){
+        if(!cJSON_IsBool(demo) || card.kind!=WidgetKind::Light || *device || *control || field(item,"mqtt") || field(item,"alice"))return false;
+        card.demo=true;
+        card.demoInitialOn=cJSON_IsTrue(demo);
+      }
       const auto *alice=field(item,"alice");
       if(alice){
         const char *deviceId=optionalText(alice,"deviceId",""), *range=optionalText(alice,"range","");
@@ -357,25 +370,8 @@ static void hashBytes(const char *bytes, size_t length, char output[17])
   unsigned char digest[32]; mbedtls_sha256((const unsigned char *)bytes, length, digest, 0);
   for (int i = 0; i < 8; i++) snprintf(output + i * 2, 3, "%02x", digest[i]);
 }
-// A single NVS entry replacement retains the previous blob if nvs_set_blob
-// fails. Header: magic, uint32 little-endian raw length, SHA prefix, LZ data.
-static bool persistProfile(const char *json, size_t length, const char *hash, bool &tooLarge)
-{
-  const size_t cap = 4096, header = 24;
-  auto *packed = (uint8_t *)malloc(cap); if (!packed) return false;
-  size_t encoded = WidgetCodec::encode((const uint8_t *)json, length, packed + header, cap - header);
-  tooLarge = encoded == 0;
-  bool saved = false;
-  if (encoded)
-  {
-    memcpy(packed, "WPL1", 4);
-    for (int i = 0; i < 4; i++) packed[4 + i] = (length >> (i * 8)) & 255;
-    memcpy(packed + 8, hash, 16);
-    saved = store.putBytes("profile", packed, header + encoded) == header + encoded;
-  }
-  memset(packed, 0, cap); free(packed); return saved;
-}
-static char *restoreProfile(size_t &rawLength)
+// Read the compressed NVS envelope written by firmware up to 0.18.
+static char *restoreLegacyProfile(size_t &rawLength)
 {
   size_t size = store.getBytesLength("profile");
   if (size < 25 || size > 4096) return nullptr;
@@ -398,6 +394,111 @@ static char *restoreProfile(size_t &rawLength)
     }
   }
   memset(packed, 0, size); free(packed); return json;
+}
+
+struct ProfileFileHeader {
+  char magic[4];
+  uint32_t sequence;
+  uint32_t length;
+  char hash[16];
+};
+static constexpr const char *profilePaths[] = {"/widget-0.bin", "/widget-1.bin"};
+static bool profileDriveMounted;
+static bool profileDriveUnavailable;
+static int profileSaveSlot = -1;
+static uint32_t profileSaveSequence;
+
+static bool erasedRegion(const esp_partition_t *partition, size_t offset, size_t size)
+{
+  uint8_t block[512];
+  for (size_t count = 0; count < size; count += sizeof(block))
+  {
+    const size_t bytes = min(sizeof(block), size - count);
+    if (esp_partition_read(partition, offset + count, block, bytes) != ESP_OK) return false;
+    for (size_t i = 0; i < bytes; i++) if (block[i] != 0xff) return false;
+    if ((count & 0x3ffff) == 0) delay(1);
+  }
+  return true;
+}
+
+static bool mountProfileDrive(bool writing)
+{
+  if (profileDriveMounted || profileDriveUnavailable) return profileDriveMounted;
+  const auto *partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_FAT, "ffat");
+  if (!partition || partition->size < 4096) return false;
+  // Wear levelling may initialise metadata on a failed mount. Check for a
+  // pristine partition before mounting, and only format it on an explicit save.
+  const bool looksBlank = erasedRegion(partition, 0, 512) &&
+    erasedRegion(partition, partition->size - 4096, 4096);
+  if (looksBlank && !writing) return false;
+  const bool pristine = looksBlank && erasedRegion(partition, 0, partition->size);
+  profileDriveMounted = FFat.begin(pristine && writing, "/ffat", 2, "ffat");
+  profileDriveUnavailable = !profileDriveMounted;
+  return profileDriveMounted;
+}
+
+static char *readProfileFile(int slot, ProfileFileHeader &header)
+{
+  File file = FFat.open(profilePaths[slot], FILE_READ);
+  if (!file || file.read(reinterpret_cast<uint8_t *>(&header), sizeof(header)) != sizeof(header) ||
+      memcmp(header.magic, "WPF1", 4) || !header.length || header.length > ProfileLimit ||
+      file.size() != sizeof(header) + header.length) return nullptr;
+  auto *json = static_cast<char *>(heap_caps_calloc(header.length + 1, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!json) return nullptr;
+  if (file.read(reinterpret_cast<uint8_t *>(json), header.length) == header.length)
+  {
+    char actual[17];
+    hashBytes(json, header.length, actual);
+    if (!memcmp(actual, header.hash, sizeof(header.hash))) return json;
+  }
+  memset(json, 0, header.length);
+  free(json);
+  return nullptr;
+}
+
+static char *restoreProfile(size_t &length)
+{
+  char *profileData = nullptr;
+  if (mountProfileDrive(false))
+  {
+    for (int slot = 0; slot < 2; slot++)
+    {
+      ProfileFileHeader header{};
+      auto *candidate = readProfileFile(slot, header);
+      if (!candidate) continue;
+      if (!profileData || int32_t(header.sequence - profileSaveSequence) > 0)
+      {
+        if (profileData) { memset(profileData, 0, length); free(profileData); }
+        profileData = candidate;
+        length = header.length;
+        profileSaveSlot = slot;
+        profileSaveSequence = header.sequence;
+      }
+      else { memset(candidate, 0, header.length); free(candidate); }
+    }
+  }
+  return profileData ? profileData : restoreLegacyProfile(length);
+}
+
+static bool persistProfile(const char *json, size_t length, const char *hash)
+{
+  if (!mountProfileDrive(true)) return false;
+  const int slot = profileSaveSlot == 0 ? 1 : 0;
+  ProfileFileHeader header{{'W','P','F','1'}, profileSaveSequence + 1, uint32_t(length), {}};
+  memcpy(header.hash, hash, sizeof(header.hash));
+  File file = FFat.open(profilePaths[slot], FILE_WRITE);
+  if (!file || file.write(reinterpret_cast<const uint8_t *>(&header), sizeof(header)) != sizeof(header) ||
+      file.write(reinterpret_cast<const uint8_t *>(json), length) != length) return false;
+  file.flush();
+  file.close();
+  ProfileFileHeader verified{};
+  char *readback = readProfileFile(slot, verified);
+  if (!readback) return false;
+  const bool complete = verified.sequence == header.sequence && verified.length == length &&
+    !memcmp(verified.hash, header.hash, sizeof(header.hash));
+  memset(readback, 0, verified.length); free(readback);
+  if (complete) { profileSaveSlot = slot; profileSaveSequence = header.sequence; }
+  return complete;
 }
 static void buildEntries()
 {
@@ -444,7 +545,7 @@ static lv_color_t cardColor(WidgetKind kind)
 static lv_color_t cardTint(const WidgetCard &card)
 { return card.customColor ? lv_color_hex(card.color) : cardColor(visualKind(card)); }
 static bool mediaMuted;
-void widgetMediaMuted(bool muted){mediaMuted=muted;}
+void widgetMediaMuted(bool muted){if(mediaMuted!=muted){mediaMuted=muted;honeycombStatesChanged();}}
 const WidgetCard *widgetMediaCard(){
   return widgetMediaActive() ? &profile->cards[activeCard] : nullptr;
 }
@@ -511,6 +612,7 @@ static const char *visualState(int index)
   const auto &card=profile->cards[index];
   if(card.kind==WidgetKind::Media)return mediaMuted ? "off" : "on";
   if(card.kind==WidgetKind::Group) return "category";
+  if(card.demo)return toggleStates[index] ? "on" : "off";
   if(card.alice.deviceId[0]){
     if(card.alice.powerButton)return toggleStates[index]<0 ? "unavailable" : "category";
     if(card.alice.relative && !card.alice.toggle)return available[index] ? "category" : "unavailable";
@@ -602,7 +704,7 @@ static void renderContent()
   const auto styleKind = visualKind(card);
   lv_label_set_text(caption, card.name); drawCardSymbol(card);
   const bool rangeReady = numericReady(cardIndex);
-  const bool toggleReady = (card.alice.toggle || (brokerConnected && card.mqtt.tap == WidgetTapMode::Toggle)) && toggleStates[cardIndex] >= 0;
+  const bool toggleReady = (card.demo || card.alice.toggle || (brokerConnected && card.mqtt.tap == WidgetTapMode::Toggle)) && toggleStates[cardIndex] >= 0;
   const bool actionReady = brokerConnected && (card.mqtt.tap == WidgetTapMode::Action ||
       (!card.mqtt.custom && card.kind == WidgetKind::Scenario && available[cardIndex]));
   lightVisualState=visualState(cardIndex);
@@ -719,6 +821,8 @@ static void applyProfile(const WidgetProfile &next, char *json, const char *hash
   profileJson = json; strlcpy(profileHash, hash, sizeof(profileHash));
   generation++; memset(available, 0, sizeof(available));
   memset(toggleStates, -1, sizeof(toggleStates));
+  for(int i=0;i<profile->count;i++)
+    if(profile->cards[i].demo)toggleStates[i]=profile->cards[i].demoInitialOn;
   memset(pendingTargets, 0, sizeof(pendingTargets)); brokerConnected = false;
   navigateStart(); aliceConfigure(*profile,generation); widgetMqttConfigure(*profile, generation); render();
 }
@@ -775,7 +879,7 @@ void widgetBegin()
     if (!validate(json, length, *loaded)) abort();
   }
   char hash[17]; hashBytes(json, length, hash);
-  bool tooLarge = false; profilePersisted = restored || persistProfile(json, length, hash, tooLarge);
+  profilePersisted = restored;
   applyProfile(*loaded, json, hash);
   memset(loaded, 0, sizeof(*loaded)); free(loaded);
 }
@@ -784,6 +888,7 @@ bool widgetMediaActive()
 int widgetOverviewCount(){return profile->count;}
 const WidgetCard *widgetOverviewCard(int index){return index>=0&&index<profile->count?&profile->cards[index]:nullptr;}
 uint32_t widgetOverviewGeneration(){return generation;}
+uint8_t widgetOverviewTextSize(){return profile->overviewTextSize;}
 uint32_t widgetOverviewColor(int index){
   if(index<0||index>=profile->count)return 0x3B82F6;
   return stateColor(index);
@@ -886,6 +991,12 @@ static bool adjustTarget(int index, double steps)
 static bool activateTarget(int index)
 {
   const auto &card = profile->cards[index];
+  if(card.demo){
+    toggleStates[index]=!toggleStates[index];
+    honeycombStatesChanged();
+    render();
+    return true;
+  }
   if(card.alice.deviceId[0]){
     if(card.alice.tapCommand.type[0])return toggleStates[index]>=0 && aliceCommand(index,0,generation,WidgetMqttAction::FixedTap);
     return card.alice.toggle && toggleStates[index]>=0 && aliceCommand(index,0,generation,toggleStates[index] ? WidgetMqttAction::Off : WidgetMqttAction::On);
@@ -910,13 +1021,13 @@ static bool activateTarget(int index)
   if (card.mqtt.custom) next = commandBase(index) > card.minimum ? card.minimum : card.maximum;
   return queueTarget(index, next);
 }
-bool widgetHold()
+static bool activateHoldTarget(int index)
 {
-  const int index=controlCard();
   if(index>=0 && profile->cards[index].alice.deviceId[0])return profile->cards[index].alice.holdScenario[0] && aliceCommand(index,0,generation,WidgetMqttAction::Hold);
   return index>=0 && brokerConnected && profile->cards[index].mqtt.holdTopic[0] &&
     widgetMqttCommand(index,0,generation,WidgetMqttAction::Hold);
 }
+bool widgetHold() { return activateHoldTarget(controlCard()); }
 bool widgetTap()
 {
   int controlled = controlCard();
@@ -977,7 +1088,8 @@ static void reply(bool wifi, const char *type, const char *hash, const char *tra
 bool widgetReceive(cJSON *message, bool wifi)
 {
   const char *type = text(message, "type");
-  if (type && (!strcmp(type, "widget_open") || !strcmp(type, "widget_delta") || !strcmp(type, "widget_activate")))
+  if (type && (!strcmp(type, "widget_open") || !strcmp(type, "widget_delta") ||
+               !strcmp(type, "widget_activate") || !strcmp(type, "widget_hold")))
   {
     const char *id = text(message, "card"); int index = id ? findCard(*profile, id) : -1;
     const char *result = "invalid";
@@ -1003,6 +1115,10 @@ bool widgetReceive(cJSON *message, bool wifi)
       {
         result = activateTarget(index) ? "queued" : "unavailable";
       }
+      else if (!strcmp(type, "widget_hold"))
+      {
+        result = activateHoldTarget(index) ? "queued" : "unavailable";
+      }
     }
     reply(wifi, "widget_ack", id ? id : "", "", result); return true;
   }
@@ -1015,7 +1131,7 @@ bool widgetReceive(cJSON *message, bool wifi)
     if (!cJSON_IsNumber(bytes) || bytes->valuedouble < 1 || bytes->valuedouble > ProfileLimit || floor(bytes->valuedouble) != bytes->valuedouble)
     { reply(wifi, "profile_error", hash, transfer, "Invalid profile size"); return true; }
     discardTransfer(); transferSize = bytes->valueint;
-    transferBytes = (char *)calloc(transferSize + 1, 1);
+    transferBytes = (char *)heap_caps_calloc(transferSize + 1, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!transferBytes) { transferSize = 0; reply(wifi, "profile_error", hash, transfer, "Profile memory unavailable"); return true; }
     strlcpy(transferHash, hash, sizeof(transferHash)); strlcpy(transferId, transfer, sizeof(transferId));
     transferWifi = wifi; transferAt = millis(); return true;
@@ -1042,10 +1158,9 @@ bool widgetReceive(cJSON *message, bool wifi)
   if (!error && !candidate) error = "Profile memory unavailable";
   if (!error && !validate(transferBytes, transferSize, *candidate)) error = "Invalid profile";
   const bool unchanged = !strcmp(actual, profileHash);
-  // NVS replaces one blob atomically. Do not mutate runtime until commit succeeds.
-  bool tooLarge = false;
-  if (!error && (!unchanged || !profilePersisted) && !persistProfile(transferBytes, transferSize, actual, tooLarge))
-    error = tooLarge ? "Profile storage too large; shorten names or remove cards" : "Profile persistence failed";
+  // Keep the selected save slot and runtime profile until the new slot is verified.
+  if (!error && (!unchanged || !profilePersisted) && !persistProfile(transferBytes, transferSize, actual))
+    error = "Profile persistence failed";
   if (!error) profilePersisted = true;
   if (!error && !unchanged)
   {
@@ -1068,7 +1183,9 @@ void widgetLoop()
     widgetPendingBase(pendingTargets[i],values[i],millis());
     if(i==focused && profile->cards[i].alice.range[0] && pending && !pendingTargets[i].active)changed=true;
   }
-  aliceFocus(focused>=0 && profile->cards[focused].alice.deviceId[0] ? focused : -1);
+  const bool overview = honeycombActive();
+  aliceOverview(overview && !powerDisplaySleeping());
+  aliceFocus(!overview && focused>=0 && profile->cards[focused].alice.deviceId[0] ? focused : -1);
   for (int budget = 0; budget < 16; budget++)
   {
     AliceEvent event{};
@@ -1090,7 +1207,7 @@ void widgetLoop()
         if(profile->cards[j].mqtt.commandState && toggleStates[j]<0)toggleStates[j]=0;
       if (!event.available)
       for(int j=0;j<profile->count;j++){
-        if(profile->cards[j].alice.deviceId[0])continue;
+        if(profile->cards[j].demo || profile->cards[j].alice.deviceId[0])continue;
         available[j]=false;pendingTargets[j].active=false;
         if(!profile->cards[j].mqtt.commandState)toggleStates[j]=-1;
       }
@@ -1105,7 +1222,7 @@ void widgetLoop()
     }
     changed = true;
   }
-  if (changed) render();
+  if (changed) { honeycombStatesChanged(); render(); }
 }
 void widgetDiagnostics(cJSON *root)
 {
@@ -1139,7 +1256,7 @@ void widgetDiagnostics(cJSON *root)
   cJSON_AddBoolToObject(root, "profileCodecVerified", codecVerified);
   cJSON_AddBoolToObject(root, "launcherOpen", launcherOpen); cJSON_AddBoolToObject(root, "brokerConnected", brokerConnected);
   if (controlled >= 0 && (profile->cards[controlled].alice.deviceId[0] || brokerConnected) && available[controlled]) cJSON_AddNumberToObject(root, "currentValue", values[controlled]);
-  if (controlled >= 0 && !profile->cards[controlled].alice.tapCommand.type[0] && (profile->cards[controlled].alice.deviceId[0] || brokerConnected) && toggleStates[controlled] >= 0) cJSON_AddBoolToObject(root, "currentSwitch", toggleStates[controlled]);
+  if (controlled >= 0 && !profile->cards[controlled].alice.tapCommand.type[0] && (profile->cards[controlled].demo || profile->cards[controlled].alice.deviceId[0] || brokerConnected) && toggleStates[controlled] >= 0) cJSON_AddBoolToObject(root, "currentSwitch", toggleStates[controlled]);
   if (controlled >= 0 && profile->cards[controlled].alice.property.type[0])
     cJSON_AddStringToObject(root,"currentProperty",profile->cards[controlled].propertyReadout);
   if (controlled >= 0 && profile->cards[controlled].alice.statusOnly && profile->cards[controlled].statusKnown)

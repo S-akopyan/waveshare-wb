@@ -149,7 +149,7 @@ static void setupWeb()
   {
     if (!authorizeHttp()) { web.send(401, "text/plain", "Unauthorized"); return; }
     cJSON *info = cJSON_CreateObject();
-    cJSON_AddStringToObject(info, "firmware", "MediaKnob-0.18.0");
+    cJSON_AddStringToObject(info, "firmware", "MediaKnob-0.19.11");
     cJSON_AddStringToObject(info, "deviceId", WiFi.macAddress().c_str());
     cJSON_AddStringToObject(info, "chip", "esp32s3");
     iconDiagnostics(info);
@@ -167,7 +167,11 @@ static void setupWeb()
     web.sendHeader("Cache-Control", "no-store");
     char *json = widgetSafeProfile();
     if (!json) { web.send(503, "text/plain", "Profile unavailable"); return; }
-    web.send(200, "application/json; charset=utf-8", json); cJSON_free(json);
+    const size_t bytes = strlen(json);
+    web.setContentLength(bytes);
+    web.send(200, "application/json; charset=utf-8", "");
+    web.sendContent(json, bytes);
+    cJSON_free(json);
   });
   web.on("/update", HTTP_POST, []()
   {
@@ -283,7 +287,7 @@ static void tcpLine()
   cJSON *greeting = cJSON_CreateObject();
   cJSON_AddStringToObject(greeting,"type","hello"); cJSON_AddNumberToObject(greeting,"version",1);
   cJSON_AddBoolToObject(greeting,"authenticated",true); cJSON_AddStringToObject(greeting,"proof",deviceProof.c_str());
-  cJSON_AddStringToObject(greeting,"firmware","MediaKnob-0.18.0"); cJSON_AddNumberToObject(greeting,"brightness",powerBrightness());
+  cJSON_AddStringToObject(greeting,"firmware","MediaKnob-0.19.11"); cJSON_AddNumberToObject(greeting,"brightness",powerBrightness());
   powerAddState(greeting); char *greetingJson = cJSON_PrintUnformatted(greeting);
   if (greetingJson) { peer.println(greetingJson); cJSON_free(greetingJson); } cJSON_Delete(greeting);
   if (apActive && WiFi.status() == WL_CONNECTED) { WiFi.softAPdisconnect(true); apActive = false; }

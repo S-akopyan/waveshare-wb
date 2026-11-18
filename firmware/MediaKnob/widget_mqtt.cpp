@@ -35,7 +35,7 @@ static bool subscribeOnce(int index, const char *path)
     if (!strcmp(path, stateTopic(card, buffer)) ||
         (card.mqtt.tap == WidgetTapMode::Toggle && !card.mqtt.commandState && !strcmp(path, card.mqtt.tapState))) return true;
   }
-  return client.subscribe(path);
+  return client.subscribe(path, 1);
 }
 static void connectionEvent(bool connected)
 {
@@ -58,7 +58,7 @@ static void received(char *incomingTopic, byte *payload, unsigned int length)
   {
     const auto &card = active->profile.cards[i];
     char buffer[224];
-    if ((numeric || card.mqtt.custom) && !strcmp(stateTopic(card, buffer), incomingTopic))
+    if (!strcmp(stateTopic(card, buffer), incomingTopic))
     {
       WidgetMqttEvent event = { active->generation, i, numeric, numeric ? value : 0 };
       xQueueSend(events, &event, 0);
@@ -153,7 +153,8 @@ void widgetMqttBegin()
 {
   configurations = xQueueCreate(1, sizeof(Configuration *));
   commands = xQueueCreate(16, sizeof(Command));
-  events = xQueueCreate(192, sizeof(WidgetMqttEvent));
+  // A retained-state burst may contain a switch and a range for each card.
+  events = xQueueCreateWithCaps(2 * WidgetCardLimit + 1, sizeof(WidgetMqttEvent), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!configurations || !commands || !events) abort();
   if (xTaskCreate(mqttWorker, "widget-mqtt", 6144, nullptr, 1, nullptr) != pdPASS) abort();
 }

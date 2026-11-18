@@ -13,7 +13,8 @@
 #include <esp_timer.h>
 #include <string.h>
 LV_FONT_DECLARE(media_font_18);
-LV_FONT_DECLARE(island_font_12);
+LV_FONT_DECLARE(overview_font_16);
+LV_FONT_DECLARE(overview_font_22);
 
 OverviewPerfFrame overviewPerfFrames[OverviewPerfCapacity];
 int overviewPerfCurrent = -1;
@@ -24,23 +25,25 @@ uint32_t perfStart, perfFinished, perfCacheUs, perfMisses;
 bool perfRunning,perfCrossing,manualArmed,manualRunning;
 uint32_t manualMotionAt;
 int crossFrom,crossTo;
-constexpr int Capacity=48,SpriteSize=112;
-constexpr int GroupCapacity=28,LargeSlots=24,SmallSlots=64,SmallSize=76,CacheSlots=LargeSlots+SmallSlots;
+constexpr int Capacity=WidgetCardLimit,SpriteSize=112;
+constexpr int GroupCapacity=Capacity,LargeSlots=24,SmallSlots=64,SmallSize=76,CacheSlots=LargeSlots+SmallSlots;
 constexpr size_t CachePixels=LargeSlots*SpriteSize*SpriteSize+SmallSlots*SmallSize*SmallSize;
 struct Node{char id[25],name[49],parent[25],icon[25];uint32_t color;int8_t meter,profileIndex,group;WidgetKind kind;const WidgetGlyph *art;Honeycomb::Point point;};
 struct Group{char id[25],name[97];uint32_t color;Honeycomb::Point center;float width,height,contentWidth;int members;lv_area_t titleArea;bool titleVisible;lv_opa_t opacity;};
 struct Scaled{int node,diameter;uint32_t stamp;};
-Group groups[GroupCapacity];int groupCount,pressedGroup=-1,focusedGroup=-1;float fitZoom=.5f;
+Group *groups;int groupCount,pressedGroup=-1,focusedGroup=-1;float fitZoom=.5f;
 float groupEmphasis[GroupCapacity];
-lv_obj_t *groupTitle; int titleGroup=-1, titleDevice=-1, renderedTitle=-1;
+lv_obj_t *titlePanel, *groupTitle, *closeRoomTitle; int titleGroup=-1, titleDevice=-1, renderedTitle=-1;
 Scaled scaled[CacheSlots];lv_color_t *scaledPixels;uint8_t *scaledLeft,*scaledRight;uint32_t cacheHits,cacheMisses,cacheBuildUs,cacheUse;
 uint8_t *nativeLeft,*nativeRight;
 bool focusActive;float focusX,focusY;
-Node nodes[Capacity];Honeycomb::Bubble bubbles[Capacity];int count,visibleCount,pressed=-1,opening=-1;
+Node *nodes;Honeycomb::Bubble *bubbles;int count,visibleCount,pressed=-1,opening=-1;
 lv_obj_t *overviewScreen,*root,*image,*caption;lv_img_dsc_t frameDesc;lv_color_t *frame,*sprites;
 void (*onOpen)(int,const char *);void (*onBack)();
 bool shown,dirty,dragged,contact,allocationOk;uint32_t generation,lastStep,lastDraw,frames,renderUs,contactAt,openingAt,showAt;
-uint32_t lastColorCheck,openingFrames,openingPeakUs,openingArcFrames;
+uint32_t openingFrames,openingPeakUs,openingArcFrames;
+bool colorsDirty, lastDrawInMotion;
+float lastPaintPanX, lastPaintPanY;
 lv_obj_t *arcCanvas;
 float panX,panY,zoom=.94f,targetZoom=.94f,vx,vy,lastX,lastY,downX,downY,pressProgress,openingPanX,openingPanY,openingZoom;
 float minX,maxX,minY,maxY;uint32_t moveAt;
@@ -105,8 +108,9 @@ void arrangeGroups(){
   int sizes[GroupCapacity];
   Islands::Cell cells[Capacity];
   for(int g=0;g<groupCount;g++)sizes[g]=groups[g].members;
-  Islands::cells(sizes,groupCount,cells);
-  Islands::spaceGroups(cells,sizes,groupCount);
+  Islands::Cell anchors[GroupCapacity];
+  float radii[GroupCapacity];
+  Islands::cells(sizes,groupCount,cells,anchors,radii);
   float left=0,right=0,top=0,bottom=0;
   if(count)left=right=cells[0].x,top=bottom=cells[0].y;
   for(int i=1;i<count;i++){
@@ -126,7 +130,7 @@ void arrangeGroups(){
       loY=fminf(loY,p.y);hiY=fmaxf(hiY,p.y);
     }
     auto &group=groups[g];
-    group.center={(loX+hiX)*.5f,(loY+hiY)*.5f};
+    group.center={anchors[g].x-(left+right)*.5f,anchors[g].y-(top+bottom)*.5f};
     group.contentWidth=group.width=hiX-loX+66;group.height=hiY-loY+66;
     for(int i=0;i<count;i++)if(nodes[i].group==g){
       const auto &p=nodes[i].point;
@@ -187,22 +191,37 @@ void project(){
   titleDevice=device;
   if(titleGroup>=0&&titleDevice<0&&opening<0&&(pressed<0||dragged)){
     groups[titleGroup].titleVisible=true;
-    groups[titleGroup].titleArea={88,302,271,329};
+    groups[titleGroup].titleArea={72,293,287,327};
   }
 }
 void updateTitles(){
   const bool showDevice=titleDevice>=0&&opening<0&&(pressed<0||dragged);
-  if(!showDevice&&(titleGroup<0||!groups[titleGroup].titleVisible)){lv_obj_add_flag(groupTitle,LV_OBJ_FLAG_HIDDEN);return;}
-  const int key=showDevice?GroupCapacity+titleDevice:titleGroup;
+  if(!showDevice&&(titleGroup<0||!groups[titleGroup].titleVisible)){
+    lv_obj_add_flag(titlePanel,LV_OBJ_FLAG_HIDDEN);
+    return;
+  }
+  const int key=showDevice ? GroupCapacity+titleDevice : titleGroup;
   if(renderedTitle!=key){
-    const char *name=showDevice?nodes[titleDevice].name:groups[titleGroup].name;
-    const bool compact=lv_txt_get_width(name,strlen(name),&media_font_18,0,LV_TEXT_FLAG_NONE)>172;
-    lv_obj_set_style_text_font(groupTitle,compact?&island_font_12:&media_font_18,0);
-    lv_obj_set_style_pad_top(groupTitle,compact?8:5,0);
-    lv_label_set_text(groupTitle,name);
+    const int size=widgetOverviewTextSize();
+    const lv_font_t *primary=size==22 ? &overview_font_22 : size==16 ? &overview_font_16 : &media_font_18;
+    const lv_font_t *secondary=size==22 ? &media_font_18 : &overview_font_16;
+    const int top=showDevice ? 272 : 293;
+    const int primaryY=showDevice ? 4 + secondary->line_height : (35-primary->line_height)/2;
+    lv_obj_set_pos(titlePanel,72,top);
+    lv_obj_set_size(titlePanel,216,328-top);
+    lv_obj_set_pos(groupTitle,8,primaryY);
+    lv_obj_set_size(groupTitle,200,primary->line_height);
+    lv_obj_set_style_text_font(groupTitle,primary,0);
+    lv_label_set_text(groupTitle,showDevice ? nodes[titleDevice].name : groups[titleGroup].name);
+    if(showDevice){
+      lv_obj_set_style_text_font(closeRoomTitle,secondary,0);
+      lv_obj_set_size(closeRoomTitle,200,secondary->line_height);
+      lv_label_set_text(closeRoomTitle,groups[nodes[titleDevice].group].name);
+      lv_obj_clear_flag(closeRoomTitle,LV_OBJ_FLAG_HIDDEN);
+    } else lv_obj_add_flag(closeRoomTitle,LV_OBJ_FLAG_HIDDEN);
     renderedTitle=key;
   }
-  lv_obj_clear_flag(groupTitle,LV_OBJ_FLAG_HIDDEN);
+  lv_obj_clear_flag(titlePanel,LV_OBJ_FLAG_HIDDEN);
 }
 int hitGroup(float x,float y){
   if(titleGroup<0||!groups[titleGroup].titleVisible)return -1;
@@ -305,6 +324,18 @@ int scaledLookup(int node,int diameter,int first,int last){
   }
   return -1;
 }
+int nearbyScaled(int node, int diameter)
+{
+  int closest = -1, distance = 9;
+  for (int slot = 0; slot < CacheSlots; ++slot) {
+    const int owner = scaled[slot].node;
+    if (owner < 0 || (owner != node &&
+        (nodes[owner].art != nodes[node].art || nodes[owner].color != nodes[node].color))) continue;
+    const int gap = abs(scaled[slot].diameter - diameter);
+    if (gap < distance) { distance = gap; closest = slot; }
+  }
+  return closest;
+}
 __attribute__((optimize("O3"))) int scaledGet(int node,int diameter,bool create){
   if(!scaledPixels||diameter<20||diameter>=SpriteSize)return -1;
   const int first=diameter<=SmallSize?LargeSlots:0,last=diameter<=SmallSize?CacheSlots:LargeSlots;
@@ -405,39 +436,66 @@ __attribute__((optimize("O3"))) void draw(){
       painted=true;
     }
   }
-  int order[Capacity];for(int i=0;i<count;i++)order[i]=i;
-  for(int i=1;i<count;i++){int key=order[i],j=i-1;while(j>=0&&bubbles[order[j]].size>bubbles[key].size){order[j+1]=order[j];j--;}order[j+1]=key;}
-  if(opening>=0){int slot=0;while(slot<count&&order[slot]!=opening)slot++;for(int i=slot;i<count-1;i++)order[i]=order[i+1];order[count-1]=opening;}
+  int order[Capacity], drawCount=0;
+  for(int i=0;i<count;i++){
+    if(i==opening)continue;
+    const auto &bubble=bubbles[i];
+    const float dx=bubble.x-180,dy=bubble.y-180;
+    const float limit=180+bubble.size*.5f+4;
+    if(dx*dx+dy*dy<=limit*limit)order[drawCount++]=i;
+  }
+  for(int i=1;i<drawCount;i++){int key=order[i],j=i-1;while(j>=0&&bubbles[order[j]].size>bubbles[key].size){order[j+1]=order[j];j--;}order[j+1]=key;}
+  if(opening>=0)order[drawCount++]=opening;
   float entry=Honeycomb::clamp((millis()-showAt)/180.f,0,1);
-  const bool panning=(contact&&dragged)||fabsf(vx)+fabsf(vy)>2.f;
+  const bool panning=(contact&&dragged)||fabsf(vx)+fabsf(vy)>2.f ||
+      fabsf(panX-lastPaintPanX)+fabsf(panY-lastPaintPanY)>.1f;
+  lastPaintPanX=panX;lastPaintPanY=panY;
   bool groupChanging=false;
   for(int g=0;g<groupCount;g++){
     if(fabsf(groupEmphasis[g]-(g==titleGroup?1.f:0.f))>.006f){groupChanging=true;break;}
   }
   const bool inMotion=panning||groupChanging||fabsf(zoom-targetZoom)>.002f;
-  for(int k=0;k<count;k++){int i=order[k];auto b=bubbles[i];float alpha=entry;
+  lastDrawInMotion=inMotion;
+  uint32_t cacheTime = 0;
+  for(int k=0;k<drawCount;k++){int i=order[k];auto b=bubbles[i];float alpha=entry;
     if(opening>=0){float t=Honeycomb::clamp((millis()-openingAt)/200.f,0,1),ease=t*t*(3-2*t);if(i==opening){b.x+=(180-b.x)*ease;b.y+=(164-b.y)*ease;b.size+=(200-b.size)*ease;}else alpha*=1-ease;}
     if(i==pressed&&!dragged)b.size*=1-.08f*pressProgress;
-    if(hypotf(b.x-180,b.y-180)>180+b.size*.5f||alpha<.01f)continue;visibleCount++;
+    if(alpha<.01f)continue;
     int diameter=(int)lroundf(b.size);if(diameter<2)continue;
-    // Share nearby sizes during motion, then render the exact size when settled.
-    if(opening<0&&zoom>=.92f&&(i!=pressed||dragged)){
-      if(inMotion)diameter=zoom>=1.5f?((diameter+4)&~7):((diameter+2)&~3);
-      else if(zoom>=1.5f&&nodes[i].group!=titleGroup)diameter=(diameter+2)&~3;
-    }
-    int left=(int)lroundf(b.x-diameter*.5f),top=(int)lroundf(b.y-diameter*.5f),map[224];
-
+    const float dx=b.x-180,dy=b.y-180,limit=180+diameter*.5f;
+    if(dx*dx+dy*dy>limit*limit)continue;
+    visibleCount++;
     float shade=alpha*((i==pressed&&!dragged)?1-.15f*pressProgress:1);unsigned brightness=(unsigned)Honeycomb::clamp(lroundf(shade*32),0,32);
     const auto *sprite=sprites+i*SpriteSize*SpriteSize;
+    const bool bounded = inMotion && opening<0 && brightness==32;
+    // Quantize the cache key only. The projected diameter is independent of
+    // the cached bitmap that supplies its pixels.
+    const int cacheDiameter=bounded && zoom>=.55f && diameter!=SpriteSize
+        ? (diameter>=48 ? ((diameter+4)&~7) : ((diameter+2)&~3)) : diameter;
+    const auto beforeCache = cacheMisses;
+    int cached=scaledGet(i,cacheDiameter,opening<0 && (!bounded || cacheTime < 4000));
+    if (cacheMisses != beforeCache) cacheTime += cacheBuildUs;
+    if (bounded && cached < 0 && diameter >= 20 && diameter < SpriteSize) {
+      cached = nearbyScaled(i, diameter);
+      if (cached >= 0) {
+        scaled[cached].stamp = ++cacheUse;
+      }
+    }
+    int left=(int)lroundf(b.x-diameter*.5f),top=(int)lroundf(b.y-diameter*.5f),map[224];
     const bool native=diameter==SpriteSize;
-    const int cached=scaledGet(i,diameter,opening<0);
     const int stride=native?SpriteSize:cached>=0?cacheStride(cached):0;
     const auto *cachedImage=native?sprite:cached>=0?cacheImage(cached):nullptr;
     const uint8_t *lo=native?(nativeLeft?nativeLeft+i*SpriteSize:nullptr):cached>=0?scaledLeft+cached*SpriteSize:nullptr;
     const uint8_t *hi=native?(nativeRight?nativeRight+i*SpriteSize:nullptr):cached>=0?scaledRight+cached*SpriteSize:nullptr;
     uint32_t colorValue=nodes[i].color;bool bright=((colorValue>>16)&255)>=32||((colorValue>>8)&255)>=32||(colorValue&255)>=32;
-    bool fast=lo&&brightness==32&&bright;
+    const bool resizeCached=cached>=0 && scaled[cached].diameter!=diameter;
+    bool fast=lo&&brightness==32&&bright&&!resizeCached;
+    const bool quickSample=bounded && !cachedImage;
     if(!cachedImage)for(int p=0;p<diameter;p++)map[p]=(p*(SpriteSize-1)*256)/(diameter-1);
+    if(resizeCached){
+      const int span=diameter-1,last=scaled[cached].diameter-1;
+      for(int p=0;p<diameter;p++)map[p]=(p*last+span/2)/span;
+    }
     int y1=top<0?0:top,y2=top+diameter-1;if(y2>359)y2=359;
     // During enlargement several output rows share the same source rows.
     static uint32_t horizontal[2][224];
@@ -467,6 +525,20 @@ __attribute__((optimize("O3"))) void draw(){
           if(color)frame[y*360+x].full=color;
         }
       }else if(fast){int row=y-top;if(lo[row]!=255){int a=x1>left+lo[row]?x1:left+lo[row],b=x2<left+hi[row]?x2:left+hi[row];if(a<=b)memcpy(frame+y*360+a,cachedImage+row*stride+a-left,(b-a+1)*sizeof(lv_color_t));}}
+      else if(resizeCached){
+        const auto *row=cachedImage+map[y-top]*stride;
+        for(int x=x1;x<=x2;x++){
+          const auto pixel=row[map[x-left]];
+          if(pixel.full)frame[y*360+x]=pixel;
+        }
+      }
+      else if(quickSample){
+        const auto *row=sprite+((v+128)>>8)*SpriteSize;
+        for(int x=x1;x<=x2;x++){
+          const auto pixel=row[(map[x-left]+128)>>8];
+          if(pixel.full)frame[y*360+x]=pixel;
+        }
+      }
       else for(int x=x1;x<=x2;x++){lv_color_t color;if(cachedImage){color=cachedImage[(y-top)*stride+x-left];if(brightness<32){uint32_t packed=((expandNative(color)*brightness)>>5)&0x07E0F81F;uint16_t value=Honeycomb::compact565(packed);
 #if LV_COLOR_16_SWAP
         value=uint16_t((value>>8)|(value<<8));
@@ -493,10 +565,11 @@ __attribute__((optimize("O3"))) void draw(){
   }
   if(!painted)paintArea={180,180,180,180};
   lv_area_t changed={ (lv_coord_t)fminf(paintArea.x1,lastPaintArea.x1),(lv_coord_t)fminf(paintArea.y1,lastPaintArea.y1),(lv_coord_t)fmaxf(paintArea.x2,lastPaintArea.x2),(lv_coord_t)fmaxf(paintArea.y2,lastPaintArea.y2)};
-  if((opening>=0||zoom>=.92f)&&!lv_obj_has_flag(root,LV_OBJ_FLAG_HIDDEN)){
+  if(!lv_obj_has_flag(root,LV_OBJ_FLAG_HIDDEN)){
     if(lcd_queue_overview_base(frame,inkLeft,inkRight)){
       // LVGL composites the translucent label over its current background.
-      const lv_area_t titleArea=lv_obj_has_flag(caption,LV_OBJ_FLAG_HIDDEN)?lv_area_t{88,302,271,329}:lv_area_t{75,301,284,329};
+      const lv_area_t titleArea=!lv_obj_has_flag(caption,LV_OBJ_FLAG_HIDDEN) ? lv_area_t{75,301,284,329}
+          : titleDevice>=0 ? lv_area_t{72,272,287,327} : lv_area_t{72,293,287,327};
       lv_obj_invalidate_area(image,&titleArea);
     }else{
       lcd_queue_full_refresh(true);
@@ -509,7 +582,8 @@ __attribute__((optimize("O3"))) void draw(){
   if(opening>=0){openingFrames++;openingPeakUs=max(openingPeakUs,renderUs); }
   if(perfRunning&&perfCount<OverviewPerfCapacity){
     // An invalidation superseded before flush stays in the trace with no publish.
-    overviewPerfFrames[perfCount]={(uint32_t)start,renderUs,perfCacheUs,perfMisses,0,0,0,0,(uint32_t)(titleGroup+1),manualRunning?manualMotionAt:0};
+    overviewPerfFrames[perfCount]={(uint32_t)start,renderUs,perfCacheUs,perfMisses,0,0,0,0,(uint32_t)(titleGroup+1),
+                                   manualRunning?manualMotionAt:(uint32_t)visibleCount};
     overviewPerfCurrent=perfCount++;
   }
 }
@@ -520,7 +594,10 @@ void honeycombBegin(lv_obj_t *screen,void (*open)(int,const char *),void (*back)
   // Keep the top layer for the fade so LVGL can skip the background during pan.
   overviewScreen=screen;
   onOpen=open;onBack=back;root=lv_obj_create(screen);lv_obj_remove_style_all(root);lv_obj_set_size(root,360,360);lv_obj_set_style_bg_opa(root,LV_OPA_TRANSP,0);lv_obj_clear_flag(root,LV_OBJ_FLAG_SCROLLABLE);lv_obj_add_event_cb(root,touch,LV_EVENT_ALL,nullptr);
-  frame=(lv_color_t *)heap_caps_malloc(360*360*sizeof(lv_color_t),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);sprites=(lv_color_t *)heap_caps_malloc(Capacity*SpriteSize*SpriteSize*sizeof(lv_color_t),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);allocationOk=frame&&sprites;
+  groups=static_cast<Group *>(heap_caps_calloc(GroupCapacity,sizeof(Group),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+  nodes=static_cast<Node *>(heap_caps_calloc(Capacity,sizeof(Node),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+  bubbles=static_cast<Honeycomb::Bubble *>(heap_caps_calloc(Capacity,sizeof(Honeycomb::Bubble),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+  frame=(lv_color_t *)heap_caps_malloc(360*360*sizeof(lv_color_t),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);sprites=(lv_color_t *)heap_caps_malloc(Capacity*SpriteSize*SpriteSize*sizeof(lv_color_t),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);allocationOk=frame&&sprites&&groups&&nodes&&bubbles;
   nativeLeft=(uint8_t *)heap_caps_malloc(2*Capacity*SpriteSize,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
   if(nativeLeft)nativeRight=nativeLeft+Capacity*SpriteSize;
   scaledPixels=(lv_color_t *)heap_caps_malloc(CachePixels*sizeof(lv_color_t),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);scaledLeft=(uint8_t *)heap_caps_malloc(CacheSlots*SpriteSize,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);scaledRight=(uint8_t *)heap_caps_malloc(CacheSlots*SpriteSize,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
@@ -536,24 +613,43 @@ void honeycombBegin(lv_obj_t *screen,void (*open)(int,const char *),void (*back)
     lv_obj_add_flag(arcCanvas,LV_OBJ_FLAG_HIDDEN);
     lv_canvas_set_buffer(arcCanvas,frame,360,360,LV_IMG_CF_TRUE_COLOR);
   }
-  groupTitle=lv_label_create(root);
-  lv_obj_remove_style_all(groupTitle);
-  lv_obj_set_size(groupTitle,184,28);
-  lv_obj_set_pos(groupTitle,88,302);
-  lv_obj_set_style_radius(groupTitle,14,0);
-  lv_obj_set_style_bg_color(groupTitle,lv_color_hex(0x101014),0);
-  lv_obj_set_style_bg_opa(groupTitle,LV_OPA_90,0);
-  lv_obj_set_style_pad_top(groupTitle,5,0);
-  lv_obj_set_style_text_font(groupTitle,&media_font_18,0);
-  lv_obj_set_style_text_color(groupTitle,lv_color_hex(0xCECED5),0);
-  lv_obj_set_style_text_align(groupTitle,LV_TEXT_ALIGN_CENTER,0);
-  lv_label_set_long_mode(groupTitle,LV_LABEL_LONG_DOT);
-  lv_obj_clear_flag(groupTitle,LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_add_flag(groupTitle,LV_OBJ_FLAG_HIDDEN);
+  titlePanel=lv_obj_create(root);
+  lv_obj_remove_style_all(titlePanel);
+  lv_obj_set_style_radius(titlePanel,16,0);
+  lv_obj_set_style_bg_color(titlePanel,lv_color_hex(0x101014),0);
+  lv_obj_set_style_bg_opa(titlePanel,LV_OPA_90,0);
+  lv_obj_clear_flag(titlePanel,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
+  groupTitle=lv_label_create(titlePanel);
+  closeRoomTitle=lv_label_create(titlePanel);
+  for(auto *label : {groupTitle,closeRoomTitle}){
+    lv_obj_remove_style_all(label);
+    lv_obj_set_style_text_align(label,LV_TEXT_ALIGN_CENTER,0);
+    lv_label_set_long_mode(label,LV_LABEL_LONG_DOT);
+    lv_obj_clear_flag(label,LV_OBJ_FLAG_CLICKABLE);
+  }
+  lv_obj_set_pos(closeRoomTitle,8,3);
+  lv_obj_set_style_text_color(closeRoomTitle,lv_color_hex(0xB4B4C0),0);
+  lv_obj_set_style_text_color(groupTitle,lv_color_hex(0xF4F4F5),0);
+  lv_obj_add_flag(titlePanel,LV_OBJ_FLAG_HIDDEN);
   caption=lv_label_create(root);lv_obj_set_style_text_font(caption,&media_font_18,0);lv_obj_set_style_text_color(caption,lv_color_white(),0);lv_obj_set_style_bg_color(caption,lv_color_black(),0);lv_obj_set_style_bg_opa(caption,LV_OPA_80,0);lv_obj_set_style_text_align(caption,LV_TEXT_ALIGN_CENTER,0);lv_label_set_long_mode(caption,LV_LABEL_LONG_DOT);lv_obj_set_size(caption,210,27);lv_obj_set_pos(caption,75,301);lv_obj_clear_flag(caption,LV_OBJ_FLAG_CLICKABLE);lv_obj_add_flag(caption,LV_OBJ_FLAG_HIDDEN);lv_obj_add_flag(root,LV_OBJ_FLAG_HIDDEN);
   if(allocationOk)rebuild();
 }
-bool honeycombShow(){if(!allocationOk)return false;if(generation!=widgetOverviewGeneration()||!count)rebuild();shown=true;contact=dragged=false;pressed=pressedGroup=opening=-1;vx=vy=0;lastStep=millis();showAt=lastStep-180;zoom=targetZoom;lastColorCheck=0;dirty=true;imageOpacity=LV_OPA_COVER;lv_obj_set_style_img_opa(image,imageOpacity,0);lastPaintArea={0,0,359,359};lv_obj_add_flag(caption,LV_OBJ_FLAG_HIDDEN);draw();lv_obj_clear_flag(root,LV_OBJ_FLAG_HIDDEN);lv_obj_move_foreground(root);return true;}
+static void refreshColors()
+{
+  if (!colorsDirty) return;
+  colorsDirty = false;
+  for (int i = 0; i < count; ++i) {
+    auto &node = nodes[i];
+    const auto color = widgetOverviewColor(node.profileIndex);
+    if (node.color != color || node.art != widgetCardGlyph(*widgetOverviewCard(node.profileIndex))) {
+      node.color = color;
+      makeSprite(i);
+      dirty = true;
+    }
+  }
+}
+void honeycombStatesChanged() { colorsDirty = true; }
+bool honeycombShow(){if(!allocationOk)return false;if(generation!=widgetOverviewGeneration()||!count)rebuild();shown=true;contact=dragged=false;pressed=pressedGroup=opening=-1;vx=vy=0;lastStep=millis();showAt=lastStep-180;zoom=targetZoom;refreshColors();dirty=true;imageOpacity=LV_OPA_COVER;lv_obj_set_style_img_opa(image,imageOpacity,0);lastPaintArea={0,0,359,359};lv_obj_add_flag(caption,LV_OBJ_FLAG_HIDDEN);draw();lv_obj_clear_flag(root,LV_OBJ_FLAG_HIDDEN);lv_obj_move_foreground(root);return true;}
 void honeycombHide(){
   finishManualTrace();
   shown=false;contact=false;pressed=opening=-1;
@@ -566,7 +662,7 @@ bool honeycombActive(){return shown;}
 bool honeycombArmTouchTrace(){return armManualTrace();}
 void honeycombLoop(int delta){
   if(!shown)return;if(generation!=widgetOverviewGeneration()){rebuild();imageOpacity=LV_OPA_COVER;lv_obj_set_style_img_opa(image,imageOpacity,0);lastPaintArea={0,0,359,359};}uint32_t now=millis();float dt=fminf(.1f,(now-lastStep)/1000.f);lastStep=now;
-  if(now-lastColorCheck>=500){lastColorCheck=now;for(int i=0;i<count;i++){uint32_t color=widgetOverviewColor(nodes[i].profileIndex);if(nodes[i].color!=color||nodes[i].art!=widgetCardGlyph(*widgetOverviewCard(nodes[i].profileIndex))){nodes[i].color=color;makeSprite(i);dirty=true;}}}
+  refreshColors();
   if(delta&&opening<0){focusedGroup=-1;focusActive=false;targetZoom=Honeycomb::clamp(targetZoom*expf(Honeycomb::clamp(delta,-40,40)*.075f),.12f,2.f);if(contact)dragged=true;dirty=true;}
   if(manualRunning&&perfCount==OverviewPerfCapacity)finishManualTrace();
   if(perfRunning&&!manualRunning){
@@ -598,6 +694,8 @@ void honeycombLoop(int delta){
   }
   if(!contact&&opening<0&&!focusActive){float loX=-maxX,hiX=-minX,loY=-maxY,hiY=-minY;for(float left=dt;left>0;){float step=fminf(.016f,left);Honeycomb::springStep(panX,vx,loX,hiX,step);Honeycomb::springStep(panY,vy,loY,hiY,step);left-=step;}}
   if(fabsf(oldX-panX)+fabsf(oldY-panY)+fabsf(oldZoom-zoom)+fabsf(oldPress-pressProgress)>.002f)dirty=true;
+  if(lastDrawInMotion && !(contact&&dragged) && fabsf(vx)+fabsf(vy)<=2.f &&
+      fabsf(panX-lastPaintPanX)+fabsf(panY-lastPaintPanY)<=.1f && zoom==targetZoom)dirty=true;
   if(now-showAt<220||opening>=0)dirty=true;
   if(opening>=0&&now-openingAt>=200){
     const auto &destination=nodes[opening];
@@ -625,7 +723,9 @@ bool honeycombReceive(cJSON *m){
       }
     }
     if(strstr(action->valuestring,"Cold"))for(auto &slot:scaled)slot.node=-1;
-    panX=panY=vx=vy=0;zoom=targetZoom=perfCrossing?1.35f:2.f;contact=focusActive=false;
+    panX=panY=vx=vy=0;
+    zoom=targetZoom=Honeycomb::clamp(number("scale",perfCrossing?1.35f:2.f),.12f,2.f);
+    contact=focusActive=false;
     titleGroup=titleDevice=pressedGroup=pressed=-1;
     memset(groupEmphasis,0,sizeof(groupEmphasis));
     press(180,180);dragged=true;
@@ -660,6 +760,13 @@ void honeycombDiagnostics(cJSON *r){
   cJSON_AddNumberToObject(r,"overviewGroupCount",groupCount);cJSON_AddNumberToObject(r,"overviewFitZoom",fitZoom);cJSON_AddBoolToObject(r,"overviewScaleCacheReady",scaledPixels!=nullptr);cJSON_AddNumberToObject(r,"overviewScaleCacheBytes",scaledPixels?CachePixels*sizeof(lv_color_t)+CacheSlots*SpriteSize*2:0);cJSON_AddNumberToObject(r,"overviewCacheHits",cacheHits);cJSON_AddNumberToObject(r,"overviewCacheMisses",cacheMisses);cJSON_AddNumberToObject(r,"overviewCacheBuildUs",cacheBuildUs);
   cJSON_AddStringToObject(r,"overviewFocusedDevice",shown&&titleDevice>=0&&opening<0&&(pressed<0||dragged)?nodes[titleDevice].id:"");
   cJSON_AddNumberToObject(r,"overviewFocusedGroup",titleGroup);
-  if(shown){project();auto *items=cJSON_AddArrayToObject(r,"overviewItems");for(int i=0;i<count;i++){auto *n=cJSON_CreateObject();cJSON_AddStringToObject(n,"id",nodes[i].id);cJSON_AddStringToObject(n,"glyph",nodes[i].art?nodes[i].art->id:"");cJSON_AddNumberToObject(n,"x",bubbles[i].x);cJSON_AddNumberToObject(n,"y",bubbles[i].y);cJSON_AddNumberToObject(n,"size",bubbles[i].size);cJSON_AddNumberToObject(n,"group",nodes[i].group);cJSON_AddItemToArray(items,n);}
+  if(shown && !lv_obj_has_flag(titlePanel,LV_OBJ_FLAG_HIDDEN)){
+    cJSON_AddNumberToObject(r,"overviewTextSize",widgetOverviewTextSize());
+    cJSON_AddBoolToObject(r,"overviewShowsRoomAndDevice",!lv_obj_has_flag(closeRoomTitle,LV_OBJ_FLAG_HIDDEN));
+    cJSON_AddStringToObject(r,"overviewTitle",lv_label_get_text(groupTitle));
+    if(!lv_obj_has_flag(closeRoomTitle,LV_OBJ_FLAG_HIDDEN))
+      cJSON_AddStringToObject(r,"overviewRoomTitle",lv_label_get_text(closeRoomTitle));
+  }
+  if(shown){project();auto *items=cJSON_AddArrayToObject(r,"overviewItems");for(int i=0;i<count;i++){auto *n=cJSON_CreateObject();cJSON_AddStringToObject(n,"id",nodes[i].id);cJSON_AddStringToObject(n,"glyph",nodes[i].art?nodes[i].art->id:"");cJSON_AddNumberToObject(n,"x",bubbles[i].x);cJSON_AddNumberToObject(n,"y",bubbles[i].y);cJSON_AddNumberToObject(n,"size",bubbles[i].size);cJSON_AddNumberToObject(n,"color",nodes[i].color);cJSON_AddNumberToObject(n,"group",nodes[i].group);cJSON_AddItemToArray(items,n);}
     auto *islands=cJSON_AddArrayToObject(r,"overviewGroups");for(int g=0;g<groupCount;g++){auto *n=cJSON_CreateObject();cJSON_AddStringToObject(n,"id",groups[g].id);cJSON_AddNumberToObject(n,"x",(groups[g].titleArea.x1+groups[g].titleArea.x2)*.5);cJSON_AddNumberToObject(n,"y",(groups[g].titleArea.y1+groups[g].titleArea.y2)*.5);cJSON_AddBoolToObject(n,"visible",groups[g].titleVisible);cJSON_AddNumberToObject(n,"members",groups[g].members);cJSON_AddItemToArray(islands,n);}}
 }

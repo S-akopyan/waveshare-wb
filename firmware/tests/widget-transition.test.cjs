@@ -1,16 +1,18 @@
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const source = fs.readFileSync(path.join(__dirname, '../MediaKnob/widget_bsp.cpp'), 'utf8');
+const motion = fs.readFileSync(path.join(__dirname, '../MediaKnob/ui_motion.h'), 'utf8');
+const offset = /uiMotionOffset\([^)]*\)\s*\{([^}]+)\}/.exec(motion)[1];
+const uiMotionOffset = (direction, value) => Math.trunc(new Function('direction', 'progress', offset)(direction, value));
 // A moving screen-sized background exposes a square edge on the circular panel.
 // Execute the production frame geometry for both axes and every alpha step.
 const frame = source.slice(source.indexOf('{', source.indexOf('static void transitionFrame(')) + 1, source.indexOf('  lv_obj_t *labels[]'))
   .replace(/\b(?:int|lv_opa_t)\s+/g, 'let ');
 function geometry(value, direction, vertical, crossfade) {
   const positions = {}, opacity = {};
-  new Function('value', 'transitionProgress', 'transitionDirection', 'transitionDistance', 'transitionMovesScreen', 'transitionVertical', 'transitionCrossfade', 'overlay', 'content', 'lv_obj_set_x', 'lv_obj_set_pos', 'lv_obj_set_style_bg_opa', 'LV_OPA_COVER', frame)
-    (value, 255, direction, crossfade ? 360 : 56, crossfade, vertical, crossfade, 'viewport', 'card',
-      (name, x) => { positions[name] = [Math.trunc(x) || 0, 0]; },
+  new Function('value', 'transitionProgress', 'transitionDirection', 'transitionVertical', 'transitionCrossfade', 'overlay', 'content', 'lv_obj_set_pos', 'lv_obj_set_style_bg_opa', 'LV_OPA_COVER', 'uiMotionOffset', frame)
+    (value, 255, direction, vertical, crossfade, 'viewport', 'card',
       (name, x, y) => { positions[name] = [Math.trunc(x) || 0, Math.trunc(y) || 0]; },
-      (name, alpha) => { opacity[name] = alpha; }, 255);
+      (name, alpha) => { opacity[name] = alpha; }, 255, uiMotionOffset);
   return {positions, opacity};
 }
 for (const direction of [-1, 1]) for (const vertical of [false, true]) for (const crossfade of [false, true]) {
@@ -40,7 +42,7 @@ const lifecycle = source.slice(source.indexOf('static bool transitionActive'), s
   .replace(/lv_anim_t animation;/g, 'let animation = {};')
   .replace(/&(animation)/g, '$1');
 const viewport = {hidden: true}, card = {}, context = {
-  overlay: viewport, content: card, symbol: {}, leafArc: {}, heading: {}, caption: {}, readout: {}, hint: {},
+  overlay: viewport, content: card, symbol: {}, leafArc: {}, heading: {}, caption: {}, readout: {}, hint: {}, uiMotionOffset,
   launcherOpen: false, media: true, sleeping: false, ota: false, LV_OPA_COVER: 255, LV_OPA_20: 51,
   LV_PART_MAIN: 0, LV_PART_INDICATOR: 1, LV_OBJ_FLAG_HIDDEN: 1,
   lv_obj_set_pos: (obj, x, y) => { obj.position = [Math.trunc(x) || 0, Math.trunc(y) || 0]; },
@@ -52,6 +54,7 @@ const viewport = {hidden: true}, card = {}, context = {
   lv_anim_set_exec_cb: (a, callback) => { a.exec = callback; }, lv_anim_set_ready_cb: (a, callback) => { a.ready = callback; },
   lv_anim_set_values: (a, from, to) => { a.from = from; a.to = to; },
   lv_anim_set_time: () => {}, lv_anim_set_path_cb: () => {}, lv_anim_path_ease_in_out: () => {},
+  uiMotionConfigure: () => {},
   lv_anim_start: a => { context.animation = a; a.exec(viewport, a.from); },
   powerDisplaySleeping: () => context.sleeping, networkOtaActive: () => context.ota,
   widgetMediaActive: () => context.media,
@@ -82,7 +85,7 @@ for (const guard of ['sleeping', 'ota']) {
   context[guard] = false;
 }
 assert.match(source, /openLauncher\(\); render\(true, -1, true\)/, 'Down selects vertical entry');
-assert.match(source, /Swipe::Down\) \{ back\(\); render\(true, widgetMediaActive\(\) \? 1 : -1, true\); return true; \}/, 'launcher return follows Down or brings parent from above');
+assert.match(source, /Swipe::Down \|\| direction == TouchPolicy::Swipe::Up\)\s*\{ back\(\); render\(true, direction == TouchPolicy::Swipe::Up \? -1 : widgetMediaActive\(\) \? 1 : -1, true\)/, 'launcher supports both vertical return gestures');
 assert.match(source, /render\(true, widgetMediaActive\(\) \? 1 : -1, true\); result = "opened"/, 'remote navigation exposes vertical motion diagnostics');
 assert.match(source, /render\(true, selected < 0 \? -1 : 1, true\)/, 'tap drilldown and Back use vertical motion');
 assert.match(source, /lv_obj_set_style_bg_opa\(symbol, value, 0\)/, 'round icon fades with glyph');
@@ -90,12 +93,12 @@ assert.match(source, /lv_obj_set_style_border_opa\(symbol, LV_OPA_20 \* value \/
 assert.match(source, /lv_obj_set_style_arc_opa\(leafArc, value, LV_PART_MAIN\)/);
 assert.match(source, /lv_obj_set_style_arc_opa\(leafArc, value, LV_PART_INDICATOR\)/);
 assert.doesNotMatch(source, /lv_obj_set_style_opa\((?:overlay|content|symbol)/, 'whole-object opacity allocates a compositing layer');
-assert.match(source, /lv_anim_set_time\(&animation, 280\)/);
-assert.match(source, /lv_anim_set_path_cb\(&animation, lv_anim_path_ease_in_out\)/);
+assert.match(motion, /lv_anim_set_time\(animation, 280\)/);
+assert.match(motion, /lv_anim_set_path_cb\(animation, lv_anim_path_ease_in_out\)/);
 assert.match(source, /lv_obj_clear_flag\(overlay, [^;]*LV_OBJ_FLAG_OVERFLOW_VISIBLE/);
 assert.match(source, /if \(animate && transitionActive\) finishTransition\(\);\s*bool wasVisible/, 'rapid gestures finish old target before deriving next visibility');
 assert.match(source, /lv_anim_del\(overlay, transitionFrame\); transitionActive = false;\s*transitionFrame\(overlay, 255\)/);
-assert.match(source, /if \(changed\) render\(\)/);
+assert.match(source, /if \(changed\) \{ honeycombStatesChanged\(\); render\(\); \}/);
 assert.match(source, /transitionActive && \(powerDisplaySleeping\(\) \|\| networkOtaActive\(\)\)/);
 assert.match(source, /static void applyProfile[^]*?lv_anim_del\(overlay, transitionFrame\); transitionActive = false;/);
 const config = fs.readFileSync(path.join(__dirname, '../config/lv_conf.h'), 'utf8');

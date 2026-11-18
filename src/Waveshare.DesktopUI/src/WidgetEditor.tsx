@@ -11,7 +11,8 @@ import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import { send, sendAsync, type AliceAccount } from './bridge'
 import AliceAccountPanel from './AliceAccountPanel'
-import { defaultEncoderStep, defaultWidgets, newCard, type WidgetCard, type WidgetSettings } from './widgets'
+import { planAliceImport } from './aliceImport'
+import { defaultEncoderStep, defaultWidgets, maxWidgetCards as maxCards, newCard, type WidgetCard, type WidgetProfile, type WidgetSettings } from './widgets'
 
 type Drop = { id: string; position: 'before' | 'inside' | 'after' }
 const bytes = (text: string) => new TextEncoder().encode(text).length
@@ -95,25 +96,34 @@ export default function WidgetEditor({ settings = defaultWidgets, busy, connecte
     cards.splice(target.position === 'inside' ? cards.length : index + Number(target.position === 'after'), 0, { ...entry, parent })
     setProfile(p => ({ ...p, cards })); setSelected(source); setDirty(true); setError('')
   }
-  const save = async () => {
+  const save = async (draft: WidgetProfile = profile) => {
     setError('')
     if (!Number.isInteger(broker.port) || broker.port < 1 || broker.port > 65535) { setError('Укажите порт MQTT от 1 до 65535.'); return }
-    if (bytes(profile.room) < 1 || bytes(profile.room) > 48) { setError('Название комнаты должно занимать 1–48 байт UTF-8.'); return }
-    for (const entry of profile.cards) {
+    if (bytes(draft.room) < 1 || bytes(draft.room) > 48) { setError('Название комнаты должно занимать 1–48 байт UTF-8.'); return }
+    for (const entry of draft.cards) {
       if (entry.alice && !entry.alice.deviceId) { setError(`Выберите устройство в Доме с Алисой для карточки «${entry.name}».`); return }
       if (entry.alice && !entry.alice.range && !entry.alice.toggle && !entry.alice.tapCommand && !entry.alice.property && !entry.alice.statusOnly && !entry.alice.holdScenario) { setError(`Выберите действие или показание для карточки «${entry.name}».`); return }
       if (!entry.name.trim() || bytes(entry.name) > 48) { setError('Название карточки должно занимать 1–48 байт UTF-8.'); return }
       if ((entry.device.length === 0) !== (entry.control.length === 0) || /[\/#\x00-\x1f+]/.test(entry.device + entry.control)) { setError('Укажите устройство и параметр вместе, без /, + и #.'); return }
       if (!Number.isFinite(entry.min) || !Number.isFinite(entry.max) || entry.max <= entry.min) { setError('Проверьте диапазон параметра.'); return }
     }
-    const steps = [encoderStep, ...profile.cards.flatMap(c => c.stepPercent == null ? [] : [c.stepPercent])]
+    const steps = [encoderStep, ...draft.cards.flatMap(c => c.stepPercent == null ? [] : [c.stepPercent])]
     if (steps.some(step => !Number.isFinite(step) || step < 0.01 || step > 100)) { setError('Шаг энкодера должен быть от 0,01 до 100 % диапазона.'); return }
     setSaving(true)
     try {
-      await sendAsync('profileSave', { profile: { ...profile, encoderStepPercent: encoderStep }, broker: { host: broker.host, port: broker.port, username: broker.username, password: broker.password, clearPassword: broker.clearPassword } })
+      await sendAsync('profileSave', { profile: { ...draft, encoderStepPercent: encoderStep }, broker: { host: broker.host, port: broker.port, username: broker.username, password: broker.password, clearPassword: broker.clearPassword } })
       setBroker(b => ({ ...b, password: '', clearPassword: false })); setDirty(false)
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Не удалось сохранить профиль.'); setDirty(true) }
     finally { setSaving(false) }
+  }
+  const previewImport = () => alice?.connected ? planAliceImport(profile, alice, maxCards) : undefined
+  const importAlice = () => {
+    const importPlan = previewImport()
+    if (!importPlan || !importPlan.roomsAdded && !importPlan.devicesAdded) return
+    setProfile(importPlan.profile)
+    setSelected(importPlan.profile.cards[profile.cards.length]?.id ?? selected)
+    setDirty(true)
+    void save(importPlan.profile)
   }
   const renderTree = (parent: string, depth = 0): React.ReactNode => profile.cards.filter(c => c.parent === parent).map(entry => (
     <div key={entry.id}>
@@ -149,19 +159,28 @@ export default function WidgetEditor({ settings = defaultWidgets, busy, connecte
       <Label htmlFor="global-encoder-step">Общий шаг энкодера, % диапазона</Label>
       <Input id="global-encoder-step" type="number" min={0.01} max={100} step="any" value={Number.isFinite(encoderStep) ? encoderStep : ''}
         onChange={e => { setProfile(p => ({ ...p, encoderStepPercent: e.target.valueAsNumber })); setDirty(true) }} />
+    </div><div className="field"><Label htmlFor="overview-text-size">Размер подписей на панели</Label>
+      <WidgetSelect id="overview-text-size" value={String(profile.overviewTextSize ?? 18)}
+        options={[{ value: '16', label: 'Компактный' }, { value: '18', label: 'Обычный' }, { value: '22', label: 'Крупный' }]}
+        onChange={value => {
+          const size = Number(value)
+          if (size !== 16 && size !== 18 && size !== 22) return
+          setProfile(p => ({ ...p, overviewTextSize: size === 18 ? undefined : size }))
+          setDirty(true)
+        }} />
     </div></div></Card>
     <div className="widget-editor-columns">
       <Card className="widget-tree">
-        <div className="widget-tree-header"><strong>Меню устройства</strong><span>{profile.cards.length}/48</span></div>
-        {renderTree('')}
+        <div className="widget-tree-header"><strong>Меню устройства</strong><span>{profile.cards.length}/{maxCards}</span></div>
+        <div className="widget-tree-scroll">{renderTree('')}</div>
         {dragging && <div className={`widget-root-drop ${drop?.id === '' ? 'drop-inside' : ''}`}
           onDragOver={event => previewDrop(event, { id: '', position: 'inside' })}
           onDrop={event => placeCard(event, { id: '', position: 'inside' })}>В главное меню</div>}
         <Separator />
         {cardActions}
         <div className="widget-add-actions">
-          <Button variant="outline" size="sm" disabled={busy || profile.cards.length >= 48} onClick={() => add('group')}><Plus size={13} />Группа</Button>
-          <Button variant="outline" size="sm" disabled={busy || profile.cards.length >= 48} onClick={() => add('light')}><Plus size={13} />Карточка</Button>
+          <Button variant="outline" size="sm" disabled={busy || profile.cards.length >= maxCards} onClick={() => add('group')}><Plus size={13} />Группа</Button>
+          <Button variant="outline" size="sm" disabled={busy || profile.cards.length >= maxCards} onClick={() => add('light')}><Plus size={13} />Карточка</Button>
         </div>
       </Card>
       <Card className="widget-card-form">{card ? <>
@@ -169,10 +188,10 @@ export default function WidgetEditor({ settings = defaultWidgets, busy, connecte
 
       </> : <p>Выберите карточку.</p>}</Card>
     </div>
-    {card && card.kind !== 'group' && <Card className="widget-binding-card"><h3>{card.alice ? 'Дом с Алисой' : card.kind === 'media' ? 'Управление' : 'Каналы MQTT'} · {card.name}</h3>
+    {card && card.kind !== 'group' && <Card className="widget-binding-card"><h3>{card.demoInitialOn != null ? 'Демонстрация' : card.alice ? 'Дом с Алисой' : card.kind === 'media' ? 'Управление' : 'Каналы MQTT'} · {card.name}</h3>
       <WidgetChannel key={card.id} account={alice} card={card} encoderStep={encoderStep} onChange={changeCard} /></Card>}
-    <AliceAccountPanel key={settings.deviceId} account={alice} paired={pairedWifi} />
+    <AliceAccountPanel key={settings.deviceId} account={alice} paired={pairedWifi} previewImport={previewImport} onImport={importAlice} />
     <Card className="widget-broker"><h3>Подключение к MQTT-брокеру</h3><div className="widget-profile-fields"><div className="field"><Label htmlFor="broker-host">Адрес брокера</Label><Input id="broker-host" placeholder="192.168.1.10" value={broker.host} onChange={e => { setBroker(b => ({ ...b, host: e.target.value })); setDirty(true) }} /></div><div className="field"><Label htmlFor="broker-port">Порт MQTT</Label><Input id="broker-port" type="number" min={1} max={65535} value={broker.port} onChange={e => { setBroker(b => ({ ...b, port: e.target.valueAsNumber })); setDirty(true) }} /></div></div><div className="widget-profile-fields"><div className="field"><Label htmlFor="broker-user">Пользователь MQTT</Label><Input id="broker-user" autoComplete="off" value={broker.username} onChange={e => { setBroker(b => ({ ...b, username: e.target.value })); setDirty(true) }} /></div><div className="field"><Label htmlFor="broker-password">Пароль MQTT</Label><Input id="broker-password" type="password" autoComplete="off" placeholder={settings.broker.passwordSet ? 'Сохранён · пустое поле оставит прежний' : 'Пароль'} value={broker.password} onChange={e => { setBroker(b => ({ ...b, password: e.target.value, clearPassword: false })); setDirty(true) }} /></div></div>{settings.broker.passwordSet && <Button variant="ghost" size="sm" onClick={() => { setBroker(b => ({ ...b, password: '', clearPassword: true })); setDirty(true) }}>{broker.clearPassword ? <Check /> : <Trash2 />}Удалить сохранённый пароль</Button>}</Card>
-    <div className="widget-save-row"><Button variant="outline" disabled={busy || !connected || dirty} onClick={() => send('profileSend')}><Send />Передать повторно</Button><Button disabled={busy} onClick={save}><Save />{connected ? 'Сохранить и передать' : 'Сохранить на ПК'}</Button></div>
+    <div className="widget-save-row"><Button variant="outline" disabled={busy || !connected || dirty} onClick={() => send('profileSend')}><Send />Передать повторно</Button><Button disabled={busy} onClick={() => void save()}><Save />{connected ? 'Сохранить и передать' : 'Сохранить на ПК'}</Button></div>
   </fieldset></section>
 }

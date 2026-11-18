@@ -14,6 +14,8 @@
 namespace {
 constexpr int maxCards = sizeof(WidgetProfile::cards) / sizeof(WidgetCard);
 constexpr size_t maxBody = 32768;
+constexpr size_t overviewBody = 192 * 1024;
+constexpr uint32_t overviewInterval = 8000;
 constexpr uint32_t jobLifetime = 6000;
 const char *const rangeType = "devices.capabilities.range";
 const char *const onOffType = "devices.capabilities.on_off";
@@ -29,6 +31,8 @@ struct Card {
   Binding binding;
   Pending number;
   uint32_t pollAt, lastHealthy;
+  uint32_t bulkBlockedUntil;
+  double rangeSeen, toggleSeen, propertySeen;
   bool healthy;
 };
 struct Command {
@@ -41,17 +45,19 @@ struct State {
   char bearer[560];
   int count, focus, cursor;
   uint32_t backgroundAt, earliestPoll, cooldown;
+  uint32_t overviewAt, overviewRequests, overviewCompleted, overviewCards, overviewMs;
+  uint32_t rateLimitDelay, lastRateLimit;
   uint32_t requested, completed, lastMs, connections;
   int lastHttp;
   const char *lastError;
-  bool cooling;
+  bool cooling, overview;
 };
 struct Job {
   Binding binding;
   char bearer[sizeof(State::bearer)];
   int index;
   uint32_t gen, expires;
-  bool query;
+  bool query, overview;
   Action action;
   double value;
 };
@@ -112,12 +118,18 @@ bool equals(const cJSON *object, const char *field, const char *value) {
   auto item = cJSON_GetObjectItemCaseSensitive(object, field);
   return cJSON_IsString(item) && !strcmp(item->valuestring, value);
 }
-const cJSON *channelState(const cJSON *device, const char *type, const char *instance, const char *collection = "capabilities") {
+const cJSON *channelState(const cJSON *device, const char *type, const char *instance,
+                          const char *collection = "capabilities", double *updated = nullptr) {
   auto caps = cJSON_GetObjectItemCaseSensitive(device, collection);
   const cJSON *cap;
   cJSON_ArrayForEach(cap, caps) {
     auto s = cJSON_GetObjectItemCaseSensitive(cap, "state");
-    if (equals(cap, "type", type) && equals(s, "instance", instance)) return s;
+    if (equals(cap, "type", type) && equals(s, "instance", instance)) {
+      auto stamp = cJSON_GetObjectItemCaseSensitive(cap, "last_updated");
+      if (updated && cJSON_IsNumber(stamp) && isfinite(stamp->valuedouble))
+        *updated = stamp->valuedouble;
+      return s;
+    }
   }
   return nullptr;
 }
@@ -125,7 +137,7 @@ const cJSON *channelState(const cJSON *device, const char *type, const char *ins
 // Only the cloud task owns this client. IDF reuses a live connection across perform() calls.
 struct Response {
   char *data;
-  size_t size;
+  size_t size, capacity;
   bool overflow, connected;
   const Job *job;
 };
@@ -140,14 +152,14 @@ static esp_err_t collect(esp_http_client_event_t *event){
   if(event->event_id==HTTP_EVENT_ON_CONNECTED)response.connected=true;
   if(event->event_id!=HTTP_EVENT_ON_DATA)return ESP_OK;
   if(!response.job || !current(*response.job) || event->data_len<0 ||
-     size_t(event->data_len)>maxBody-response.size){
+     size_t(event->data_len)>response.capacity-response.size){
     response.overflow=true;return ESP_FAIL;
   }
   memcpy(response.data+response.size,event->data,event->data_len);
   response.size+=event->data_len;
   return ESP_OK;
 }
-cJSON *request(const Job &j,const char *path,const char *body,int &status,unsigned &connections){
+cJSON *request(const Job &j,const char *path,const char *body,int &status,esp_err_t &transportError,unsigned &connections){
   char url[192];
   snprintf(url,sizeof(url),"https://api.iot.yandex.net%s",path);
   if(session && sessionGeneration!=j.gen)closeSession();
@@ -156,8 +168,9 @@ cJSON *request(const Job &j,const char *path,const char *body,int &status,unsign
   const int attempts=j.query && session ? 2 : 1;
   for(int i=0;i<attempts && current(j);i++){
     response={}; response.job=&j;
-    response.data=static_cast<char*>(heap_caps_malloc(maxBody+1,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
-    if(!response.data)break;
+    response.capacity=j.overview ? overviewBody : maxBody;
+    response.data=static_cast<char*>(heap_caps_malloc(response.capacity+1,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+    if(!response.data){transportError=ESP_ERR_NO_MEM;break;}
     if(!session){
       esp_http_client_config_t cfg{};
       cfg.url=url;cfg.crt_bundle_attach=esp_crt_bundle_attach;cfg.disable_auto_redirect=true;
@@ -171,7 +184,7 @@ cJSON *request(const Job &j,const char *path,const char *body,int &status,unsign
     if(err==ESP_OK)err=esp_http_client_set_post_field(session,body?body:"",body?strlen(body):0);
     if(err==ESP_OK)err=esp_http_client_perform(session);
     bool ok=err==ESP_OK;
-    if(!ok)status=-int(err);
+    transportError=err;
     if(response.connected)connections++;
     if(ok){
       status=esp_http_client_get_status_code(session);
@@ -209,7 +222,115 @@ void publishProperty(const Job &j, const cJSON *root, bool online) {
     strlcpy(event.readout, v->valuestring, sizeof(event.readout));
   if (j.gen == generation.load()) xQueueSend(events, &event, 0);
 }
+
+static const cJSON *propertyState(const cJSON *device, const Binding &binding, double &updated) {
+  char type[32];
+  snprintf(type, sizeof(type), "devices.properties.%s", binding.property.type);
+  return channelState(device, type, binding.property.instance, "properties", &updated);
+}
+
+static void applyOverview(const Job &j, const cJSON *devices) {
+  const cJSON *device;
+  int refreshed = 0;
+  xSemaphoreTake(lock, portMAX_DELAY);
+  if (j.gen != generation.load() || !state->overview) {
+    xSemaphoreGive(lock);
+    return;
+  }
+  const uint32_t now = millis();
+  for (int i = 0; i < state->count; ++i) {
+    auto &card = state->cards[i];
+    const auto &binding = card.binding;
+    if (!binding.deviceId[0] || (card.bulkBlockedUntil && !reached(now, card.bulkBlockedUntil))) continue;
+    cJSON_ArrayForEach(device, devices) {
+      if (equals(device, "id", binding.deviceId)) break;
+    }
+    if (!device || equals(device, "state", "offline") || equals(device, "state", "not_found")) continue;
+    Job target{};
+    target.gen = j.gen;
+    target.index = i;
+    target.binding = binding;
+    double stamp = 0;
+    bool updated = false;
+    if (binding.range[0] && !binding.relative) {
+      auto field = channelState(device, rangeType, binding.range, "capabilities", &stamp);
+      auto value = cJSON_GetObjectItemCaseSensitive(field, "value");
+      if (stamp > card.rangeSeen && cJSON_IsNumber(value) && isfinite(value->valuedouble)) {
+        card.rangeSeen = stamp;
+        publish(target, false, true, value->valuedouble);
+        updated = true;
+      }
+    }
+    stamp = 0;
+    if (binding.toggle && !binding.powerButton) {
+      auto field = channelState(device, onOffType, "on", "capabilities", &stamp);
+      auto value = cJSON_GetObjectItemCaseSensitive(field, "value");
+      if (stamp > card.toggleSeen && cJSON_IsBool(value)) {
+        card.toggleSeen = stamp;
+        publish(target, true, true, cJSON_IsTrue(value) ? 1 : 0);
+        updated = true;
+      }
+    }
+    stamp = 0;
+    if (binding.property.type[0]) {
+      auto field = propertyState(device, binding, stamp);
+      auto value = cJSON_GetObjectItemCaseSensitive(field, "value");
+      if (stamp > card.propertySeen && (cJSON_IsNumber(value) || cJSON_IsString(value))) {
+        card.propertySeen = stamp;
+        publishProperty(target, device, true);
+        updated = true;
+      }
+    }
+    if (updated) ++refreshed;
+  }
+  state->overviewCards = refreshed;
+  xSemaphoreGive(lock);
+}
+
+static void applyCooldown(int status) {
+  if (status == 429) {
+    const uint32_t now = millis();
+    uint32_t delay = state->rateLimitDelay && now - state->lastRateLimit < 10 * 60000
+        ? state->rateLimitDelay * 2 : 60000;
+    state->rateLimitDelay = delay > 300000 ? 300000 : delay;
+    state->lastRateLimit = now;
+    state->cooldown = millis() + state->rateLimitDelay;
+    state->cooling = true;
+  } else if (status == 401 || status == 403) {
+    state->cooldown = millis() + 60000;
+    state->cooling = true;
+  }
+}
+
+static void processOverview(const Job &j, bool online) {
+  int status = 0;
+  esp_err_t transport = ESP_OK;
+  unsigned connections = 0;
+  const auto started = millis();
+  auto root = online ? request(j, "/v1.0/user/info", nullptr, status, transport, connections) : nullptr;
+  auto devices = cJSON_GetObjectItemCaseSensitive(root, "devices");
+  if (cJSON_IsArray(devices)) applyOverview(j, devices);
+  const bool ok = cJSON_IsArray(devices);
+  cJSON_Delete(root);
+  xSemaphoreTake(lock, portMAX_DELAY);
+  if (j.gen == generation.load()) {
+    state->connections += connections;
+    state->overviewMs = state->lastMs = millis() - started;
+    state->lastHttp = status;
+    state->lastError = ok ? nullptr : !online ? "overview_offline" :
+        transport != ESP_OK ? esp_err_to_name(transport) : "overview_api_error";
+    if (ok) { ++state->completed; ++state->overviewCompleted; }
+    else state->overviewAt = millis() + 30000;
+    applyCooldown(status);
+  }
+  xSemaphoreGive(lock);
+}
+
 void process(const Job &j, bool wifi, bool clockReady) {
+  if (j.overview) {
+    processOverview(j, wifi && clockReady);
+    return;
+  }
   char path[128], body[448], fixedType[48];
   bool number = j.action == Action::Number;
   bool fixed = !j.query && j.action == Action::FixedTap;
@@ -239,11 +360,13 @@ void process(const Job &j, bool wifi, bool clockReady) {
   unsigned connections=0;
   uint32_t started=millis();
   int httpStatus = 0;
+  esp_err_t transportError = ESP_OK;
   bool online = wifi && clockReady;
-  cJSON *root = online ? request(j, path, payload, httpStatus,connections) : nullptr;
+  cJSON *root = online ? request(j, path, payload, httpStatus,transportError,connections) : nullptr;
   const char *error = !wifi ? "wifi_offline" : !clockReady ? "waiting_for_clock" :
-                      !root ? (httpStatus>0 ? "http_or_api_error" : httpStatus<0 ? esp_err_to_name(-httpStatus) : "connection_failed") : nullptr;
-  bool transient=online && !root && (httpStatus<=0 || httpStatus>=500);
+                      !root ? (transportError!=ESP_OK ? esp_err_to_name(transportError) :
+                               httpStatus ? "http_or_api_error" : "connection_failed") : nullptr;
+  bool transient=online && !root && (httpStatus==0 || httpStatus>=500);
   bool preserve=false;
   xSemaphoreTake(lock,portMAX_DELAY);
   if(j.gen==generation.load()){
@@ -251,6 +374,17 @@ void process(const Job &j, bool wifi, bool clockReady) {
     if(root && j.query && equals(root,"state","online")){card.healthy=true;card.lastHealthy=millis();}
     else if(j.query && !transient)card.healthy=false;
     preserve=transient && card.healthy && millis()-card.lastHealthy<15000;
+    if (root && j.query && equals(root,"id",j.binding.deviceId)) {
+      double stamp = 0;
+      channelState(root, rangeType, j.binding.range, "capabilities", &stamp);
+      if (stamp > card.rangeSeen) card.rangeSeen = stamp;
+      stamp = 0;
+      channelState(root, onOffType, "on", "capabilities", &stamp);
+      if (stamp > card.toggleSeen) card.toggleSeen = stamp;
+      stamp = 0;
+      propertyState(root, j.binding, stamp);
+      if (stamp > card.propertySeen) card.propertySeen = stamp;
+    }
   }
   xSemaphoreGive(lock);
   if (j.query && !preserve) {
@@ -291,14 +425,18 @@ void process(const Job &j, bool wifi, bool clockReady) {
   xSemaphoreTake(lock, portMAX_DELAY);
   if (generation.load() == j.gen) {
     state->connections+=connections;state->lastMs=millis()-started;
-    state->lastHttp = httpStatus>0 ? httpStatus : 0;
+    state->lastHttp = httpStatus;
     state->lastError = error;
     if (!error) ++state->completed;
     if (!j.query || !online || transient) state->cards[j.index].pollAt = millis()+1000;
-    if (httpStatus == 429 || httpStatus == 401 || httpStatus == 403) {
-      state->cooldown = millis()+60000;
-      state->cooling = true;
+    if (!j.query && online) {
+      auto &card = state->cards[j.index];
+      card.bulkBlockedUntil = millis() + 15000;
+      const double stamp = time(nullptr);
+      if (number && stamp > card.rangeSeen) card.rangeSeen = stamp;
+      if ((j.action == Action::On || j.action == Action::Off) && stamp > card.toggleSeen) card.toggleSeen = stamp;
     }
+    applyCooldown(httpStatus);
   }
   xSemaphoreGive(lock);
 }
@@ -334,13 +472,24 @@ bool selectJob(Job &j) {
     if (!reached(now, state->earliestPoll)) return false;
     int k = state->focus;
     if (k >= 0 && state->cards[k].binding.deviceId[0] && reached(now, state->cards[k].pollAt)) i = k;
+    if (i < 0 && state->overview && reached(now, state->overviewAt)) {
+      j.overview = j.query = true;
+      j.gen = generation.load();
+      j.expires = now + jobLifetime;
+      strcpy(j.bearer, state->bearer);
+      state->overviewAt = now + overviewInterval;
+      state->earliestPoll = now + 1500;
+      ++state->overviewRequests;
+      ++state->requested;
+      return true;
+    }
     if (i < 0 && reached(now, state->backgroundAt)) {
       for (int n = 0; n < state->count; ++n) {
         k = state->cursor++ % state->count;
         state->cursor %= state->count;
         if (state->cards[k].binding.deviceId[0] && reached(now, state->cards[k].pollAt)) { i=k; break; }
       }
-      state->backgroundAt = now + 5000;
+      state->backgroundAt = now + (state->overview ? 15000 : 5000);
     }
     if (i < 0) return false;
     j.query = true;
@@ -385,7 +534,7 @@ void aliceConfigure(const WidgetProfile &profile, uint32_t gen) {
   if (!state) state = static_cast<State *>(heap_caps_calloc(1, sizeof(State), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (!lock) lock = xSemaphoreCreateMutex();
   if (!commands) commands = xQueueCreate(12, sizeof(Command));
-  if (!events) events = xQueueCreateWithCaps(32, sizeof(AliceEvent), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!events) events = xQueueCreateWithCaps(3 * maxCards + 32, sizeof(AliceEvent), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!state || !lock || !commands || !events) {
     allocationFailed.store(true);
     return;
@@ -461,15 +610,30 @@ void aliceFocus(int index) {
   if (changed) xTaskNotifyGive(worker);
 }
 
+void aliceOverview(bool visible) {
+  if (!worker || xSemaphoreTake(lock, portMAX_DELAY) != pdTRUE) return;
+  const bool changed = visible != state->overview;
+  if (changed) {
+    state->overview = visible;
+    if (visible && (!state->overviewAt || reached(millis(), state->overviewAt)))
+      state->overviewAt = millis();
+  }
+  xSemaphoreGive(lock);
+  if (changed) xTaskNotifyGive(worker);
+}
+
 void aliceDiagnostics(cJSON *root) {
   uint32_t requested = 0, completed = 0;
   uint32_t lastMs=0,connections=0;
+  uint32_t bulk=0, bulkCompleted=0, cards=0, bulkMs=0;
   int http = 0;
   const char *error = "";
   if (state && lock && xSemaphoreTake(lock, portMAX_DELAY) == pdTRUE) {
     requested = state->requested;
     completed = state->completed;
     lastMs=state->lastMs;connections=state->connections;
+    bulk=state->overviewRequests;bulkCompleted=state->overviewCompleted;
+    cards=state->overviewCards;bulkMs=state->overviewMs;
     http = state->lastHttp;
     if (state->lastError) error = state->lastError;
     xSemaphoreGive(lock);
@@ -479,6 +643,10 @@ void aliceDiagnostics(cJSON *root) {
   if (!info) return;
   cJSON_AddNumberToObject(info,"connections",connections);
   cJSON_AddNumberToObject(info,"lastRequestMs",lastMs);
+  cJSON_AddNumberToObject(info,"overviewRequests",bulk);
+  cJSON_AddNumberToObject(info,"overviewCompleted",bulkCompleted);
+  cJSON_AddNumberToObject(info,"overviewLastMs",bulkMs);
+  cJSON_AddNumberToObject(info,"overviewUpdatedCards",cards);
   cJSON_AddNumberToObject(info, "requested", requested);
   cJSON_AddNumberToObject(info, "completed", completed);
   cJSON_AddNumberToObject(info, "lastHttpStatus", http);

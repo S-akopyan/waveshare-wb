@@ -51,6 +51,57 @@ if(System.Diagnostics.Process.GetProcessesByName("Waveshare.Companion").Length!=
 using var connection=new WifiConnection();await connection.OpenAsync(settings.Host,settings.Key);
 var sender=new WidgetProfileSender();connection.CommandReceived+=(_,command)=>sender.Handle(command);
 void Send(string action,int delta=0,int x=180,int y=180)=>connection.Send(new{type="overview",version=1,action,delta,x,y});
+if (args.FirstOrDefault() == "profile-capacity")
+{
+    // Use the Companion's stored pairing and sealed account credential without
+    // printing or exporting either. Refuse to overwrite any unsynced profile.
+    var broker = configured.Broker;
+    if (configured.Profile.Cards.Any(card => card.Alice != null))
+    {
+        var type = typeof(WidgetProfileStore).Assembly.GetType("Waveshare.Companion.AliceAccount", throwOnError: true)!;
+        var account = type.GetMethod("Load", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(null, [settings.DeviceId]);
+        broker = broker with { AliceCredential = account == null ? null : (string)type.GetProperty("Credential")!.GetValue(account) };
+    }
+    var original = configured.Profile.SerializeEnvelope(broker);
+    if (WidgetProfile.Hash16(original) != hash) throw new IOException("Local and on-device profile differ. Sync the original profile before running this probe.");
+    // Use unbound fixtureCards so the probe never writes to a real device or broker.
+    var fixtureGroups = Enumerable.Range(1, 31)
+        .Select(i => new WidgetCard($"test-room-{i}", Kind: "group", Name: $"Capacity check room {i:000}", Icon: "i-room"))
+        .ToArray();
+    var fixtureCards = Enumerable.Range(1, WidgetProfile.MaxCards - fixtureGroups.Length)
+        .Select(i => new WidgetCard($"test-card-{i}", Parent: fixtureGroups[(i - 1) % fixtureGroups.Length].Id,
+            Kind: "light", Name: $"Capacity check card {i:000}", Icon: "i-bulb"))
+        .ToArray();
+    var test = new WidgetProfile("Capacity test", fixtureCards[0].Id, [.. fixtureGroups, .. fixtureCards]);
+    var bytes = test.SerializeEnvelope(new(""));
+    if (bytes.Length <= 12288) throw new IOException("Capacity fixture must exceed the legacy transfer limit.");
+    try
+    {
+        await sender.SendAsync(connection, bytes);
+        var stored = await Info("/profile");
+        var cardIds = stored.GetProperty("cards").EnumerateArray().Select(item => item.GetProperty("id").GetString());
+        if (!cardIds.SequenceEqual(test.Cards.Select(card => card.Id))) throw new IOException("Card list mismatch in device profile.");
+        connection.Send(new { type = "wake", version = 1 });
+        Send("open");
+        var menu = await Until(data => data.GetProperty("overviewOpen").GetBoolean());
+        var displayed = menu.GetProperty("overviewItems").EnumerateArray().Select(item => item.GetProperty("id").GetString());
+        if (!displayed.ToHashSet().SetEquals(fixtureCards.Select(card => card.Id)) ||
+            !menu.GetProperty("overviewGroups").EnumerateArray().Select(item => item.GetProperty("id").GetString()).ToHashSet()
+                .SetEquals(fixtureGroups.Select(card => card.Id)))
+            throw new IOException("Overview lost one or more cards or groups.");
+        Console.WriteLine($"PASS: {test.Cards.Count} cards saved ({bytes.Length} bytes), all {fixtureCards.Length} leaves in {fixtureGroups.Length} groups shown in the overview.");
+    }
+    finally
+    {
+        if (!connection.IsOpen) await connection.OpenAsync(settings.Host, settings.Key);
+        Send("close");
+        await sender.SendAsync(connection, original);
+        await Until(data => data.GetProperty("profileHash").GetString() == hash);
+        Console.WriteLine("PASS: original profile restored.");
+    }
+    return;
+}
 if(args.FirstOrDefault()=="prepare-touch"){
     connection.Send(new{type="wake",version=1});
     Send("open");
@@ -60,26 +111,35 @@ if(args.FirstOrDefault()=="prepare-touch"){
     await Until(s=>Math.Abs(s.GetProperty("overviewZoom").GetDouble()-1.35)<.07);
     Console.WriteLine("Overview ready at medium zoom");return;
 }
-if (args.FirstOrDefault() is "frame-trace" or "cross-trace")
+if (args.FirstOrDefault() is "frame-trace" or "cross-trace" or "scale-sweep")
 {
     connection.Send(new { type = "wake", version = 1 });
     Send("open");
-    await Until(s => s.GetProperty("overviewOpen").GetBoolean());
+    var open = await Until(s => s.GetProperty("overviewOpen").GetBoolean());
+    bool sweep = args[0] == "scale-sweep";
+    var scales = sweep ? new[] { open.GetProperty("overviewFitZoom").GetDouble(), .35, .55, .75, .90, 1.05, 1.20, 1.35, 1.55, 1.75, 2.0 }
+        : args[0] == "cross-trace" && double.TryParse(args.ElementAtOrDefault(3),
+            System.Globalization.CultureInfo.InvariantCulture, out double requestedScale)
+            ? new[] { Math.Clamp(requestedScale, .12, 2.0) }
+            : new[] { args[0] == "cross-trace" ? 1.35 : 2.0 };
     var trials = new List<object>();
-    foreach (int run in Enumerable.Range(1, 3))
+    int repetitions = int.TryParse(args.ElementAtOrDefault(2), out int requestedRuns) ? Math.Clamp(requestedRuns, 1, 10) : 3;
+    foreach (var scale in scales)
+    foreach (int run in Enumerable.Range(1, repetitions))
     {
-        foreach (string mode in args[0]=="cross-trace"?new[]{"crossCold","crossWarm"}:new[]{"perfCold","perfWarm"})
+        foreach (string mode in args[0]!="frame-trace"?new[]{"crossCold","crossWarm"}:new[]{"perfCold","perfWarm"})
         {
             connection.Send(new { type = "wake", version = 1 });
-            Send(mode);
+            connection.Send(new { type = "overview", action = mode, version = 1, scale });
             await Until(s => s.GetProperty("overviewPerfRunning").GetBoolean());
             // Avoid any diagnostic HTTP traffic during the recorded animation.
             await Task.Delay(4450);
             var traceInfo = await Until(s => !s.GetProperty("overviewPerfRunning").GetBoolean() && s.GetProperty("overviewPerfCount").GetInt32()>0);
-            if(args[0]=="cross-trace" && (Math.Abs(traceInfo.GetProperty("overviewZoom").GetDouble()-1.35)>.001 ||
-                traceInfo.GetProperty("overviewFocusedDevice").GetString()!=""))
-                throw new Exception("Group capture must run at medium zoom before device focus.");
+            if(args[0]=="cross-trace" && Math.Abs(traceInfo.GetProperty("overviewZoom").GetDouble()-scale)>.001)
+                throw new Exception("Group capture zoom changed during measurement.");
             var count=traceInfo.GetProperty("overviewPerfCount").GetInt32();
+            if (sweep && Math.Abs(traceInfo.GetProperty("overviewZoom").GetDouble() - scale) > .001)
+                throw new Exception("Scale changed during capture.");
             var rows=new List<uint[]>();
             for(int offset=0;offset<count;offset+=16){
                 var page=await Info("/overview-trace/"+offset);
@@ -102,13 +162,15 @@ if (args.FirstOrDefault() is "frame-trace" or "cross-trace")
                 if(switches<6)throw new Exception("Route did not repeatedly cross group boundaries");
                 Console.WriteLine($"{switches} group changes, longest interval {intervals.Max()/1000.0:F1} ms");
             }
-            trials.Add(new { mode, run, trace });
+            if (sweep)
+                Console.WriteLine($"zoom {scale:F2}, visible {trace.Min(r => r[9])}–{trace.Max(r => r[9])}, P95 after startup {P95(intervals.Skip(4)):F1}ms");
+            trials.Add(new { mode, run, scale, trace });
         }
     }
     var output = args.ElementAtOrDefault(1) ?? "artifacts/overview-frame-traces.json";
     File.WriteAllText(output, JsonSerializer.Serialize(new {
         firmware = initial.GetProperty("firmware"),
-        columns = new[] { "renderStart", "renderUs", "cacheUs", "misses", "composeUs", "waitUs", "publishUs", "completeUs","group","inputUs" },
+        columns = new[] { "renderStart", "renderUs", "cacheUs", "misses", "composeUs", "waitUs", "publishUs", "completeUs","group","visibleCards" },
         trials
     }));
     Send("perfClear");

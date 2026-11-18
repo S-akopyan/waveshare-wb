@@ -2,7 +2,7 @@
 namespace Waveshare.Core;
 public static class WidgetIconCatalog
 {
-    private static readonly HashSet<string> Ids = new(StringComparer.Ordinal) { "i-home", "i-room", "i-bed", "i-sofa", "i-kitchen", "i-bath", "i-desk", "i-bulb", "i-desk-lamp", "i-pendant", "i-lights", "i-sun", "i-moon", "i-thermometer", "i-radiator", "i-fan", "i-snowflake", "i-water", "i-flame", "i-curtains", "i-blinds", "i-window", "i-door", "i-garage", "i-plug", "i-socket", "i-battery", "i-power", "i-lock", "i-shield", "i-camera", "i-bell", "i-music", "i-speaker", "i-tv", "i-monitor", "i-game", "i-scene", "i-clock", "i-gear", "i-folder" };
+    private static readonly HashSet<string> Ids = new(StringComparer.Ordinal) { "i-home", "i-room", "i-bed", "i-sofa", "i-kitchen", "i-bath", "i-desk", "i-bulb", "i-desk-lamp", "i-pendant", "i-lights", "i-sun", "i-moon", "i-thermometer", "i-radiator", "i-fan", "i-snowflake", "i-water", "i-flame", "i-curtains", "i-blinds", "i-window", "i-door", "i-garage", "i-plug", "i-socket", "i-battery", "i-power", "i-lock", "i-shield", "i-camera", "i-bell", "i-music", "i-speaker", "i-tv", "i-monitor", "i-game", "i-scene", "i-clock", "i-gear", "i-coffee-maker", "i-air-fryer", "i-kettle", "i-multicooker", "i-dishwasher", "i-humidifier", "i-iron", "i-light-dimmer", "i-garland", "i-sconce", "i-light-strip", "i-floor-lamp", "i-receiver", "i-tv-box", "i-valve", "i-pet-fountain", "i-pet-feeder", "i-purifier", "i-sensor", "i-button", "i-gas-sensor", "i-motion-sensor", "i-contact-sensor", "i-smoke-sensor", "i-vibration-sensor", "i-leak-sensor", "i-meter", "i-cold-meter", "i-electric-meter", "i-gas-meter", "i-heat-meter", "i-hot-meter", "i-wall-switch", "i-relay", "i-robot-vacuum", "i-ventilation", "i-washer", "i-folder" };
     public static bool Contains(string id) => Ids.Contains(id);
-    public const int Count = 41;
+    public const int Count = 78;
 }

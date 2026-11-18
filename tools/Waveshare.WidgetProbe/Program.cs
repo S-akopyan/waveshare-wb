@@ -23,6 +23,11 @@ try
 }
 finally { if (File.Exists(testFile)) File.Delete(testFile); }
 if (args.Contains("--store-only")) return;
+if (args.Contains("--mqtt-matrix"))
+{
+    await MqttMatrix.Run();
+    return;
+}
 
 var wifiSettings = WifiSettings.Load() ?? throw new Exception("Pair the knob first.");
 using var http = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(8) };

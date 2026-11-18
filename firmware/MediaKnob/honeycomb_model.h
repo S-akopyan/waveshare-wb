@@ -19,7 +19,7 @@ inline Bubble project(Point p,float panX,float panY,float zoom){
   return{180+x*compact,180+y*compact,clamp(66*zoom*(1-.58f*smooth),7,112)};
 }
 inline bool contains(Bubble b,float x,float y){float dx=x-b.x,dy=y-b.y;return dx*dx+dy*dy<=b.size*b.size*.25f;}
-inline float groupLens(float zoom){float t=clamp((zoom-.92f)/.58f,0,1);return t*t*(3-2*t);}
+inline float groupLens(float zoom){float t=clamp((zoom-.55f)/.70f,0,1);return t*t*(3-2*t);}
 inline Bubble projectGrouped(Point point,Point center,Bubble anchor,float panX,float panY,float zoom,float emphasis){
   auto bubble=project(point,panX,panY,zoom);
   const float lens=groupLens(zoom), focus=lens*emphasis;

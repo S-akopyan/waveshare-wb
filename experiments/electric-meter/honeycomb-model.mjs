@@ -2,7 +2,7 @@ export const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
 export function position(index){if(index<=0)return{x:0,y:0};let ring=1;while(index>3*ring*(ring+1))ring++;let offset=index-(1+3*(ring-1)*ring),q=ring,r=-ring;const dq=[0,-1,-1,0,1,1],dr=[1,1,0,-1,-1,0];for(let side=0;side<6;side++){const n=Math.min(offset,ring);q+=dq[side]*n;r+=dr[side]*n;offset-=n;if(!offset)break;}return{x:(q+r*.5)*76,y:r*65.81793};}
 export function project(p,panX,panY,zoom){const x=(p.x+panX)*zoom,y=(p.y+panY)*zoom,d=Math.hypot(x,y),t=clamp((d-60)/160,0,1),smooth=t*t*(3-2*t),compact=1-.15*smooth;return{x:180+x*compact,y:180+y*compact,size:clamp(66*zoom*(1-.58*smooth),7,112)};}
 export function groupLens(zoom) {
-  const t=clamp((zoom-.92)/.58,0,1);
+  const t=clamp((zoom-.55)/.70,0,1);
   return t*t*(3-2*t);
 }
 export function projectGrouped(point, center, anchor, panX, panY, zoom, emphasis) {

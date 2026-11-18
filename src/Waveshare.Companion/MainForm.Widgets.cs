@@ -156,6 +156,12 @@ public sealed partial class MainForm
         }
         var bytes = widgetProfile.SerializeEnvelope(widgetBroker);
         desiredProfileHash = WidgetProfile.Hash16(bytes);
+        if (version < new Version(0, 19, 0) && (widgetProfile.Cards.Count > 48 || bytes.Length > 12288))
+            throw new IOException("Для большого профиля обновите прошивку панели до 0.19.0.");
+        if (version < new Version(0,19,3) && widgetProfile.Cards.Any(c => c.DemoInitialOn.HasValue))
+            throw new IOException("Для демонстрационных карточек обновите прошивку до 0.19.3.");
+        if (version < new Version(0,19,11) && widgetProfile.OverviewTextSize.HasValue)
+            throw new IOException("Для настройки размера подписей обновите прошивку до 0.19.11.");
         if (version < new Version(0,16,15) && widgetProfile.Cards.Any(c => c.Mqtt?.CommandState==true || c.Kind=="media" && (c.MediaTap!=null || c.MediaHold!=null || c.OffIcon!=null || c.OffArtData!=null || c.OffColor!=null)))
             throw new IOException("Для настройки состояний мультимедиа обновите прошивку до 0.16.15.");
         if (version < new Version(0,16,14) && widgetProfile.Cards.Any(c => c.Mqtt?.ControlType != null))

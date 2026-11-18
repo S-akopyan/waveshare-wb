@@ -4,7 +4,7 @@ using Waveshare.Core;
 
 using var fixture = JsonDocument.Parse("""
 {
-  "status":"ok","rooms":[{"id":"room","name":"Гостиная"}],
+  "status":"ok","rooms":[{"id":"room","name":"Гостиная"},{"id":"second","name":"Гостиная","devices":["unknown"]}],
   "devices":[
     {"id":"sensor","room":"room","properties":[
       {"type":"devices.properties.float","parameters":{"instance":"temperature","unit":"unit.temperature.celsius"}},
@@ -33,6 +33,9 @@ void Check(bool condition, string description)
     if (!condition) throw new Exception(description);
 }
 Check(devices.Count == 7 && devices["sensor"].Room == "Гостиная", "Sensor-only device and room");
+Check(catalog.Rooms.Select(room => room.Id).SequenceEqual(["room", "second"]) &&
+    devices["sensor"].RoomId == "room" && devices["unknown"].RoomId == "second",
+    "Room IDs survive duplicate names and membership-only responses");
 Check(devices["sensor"].Properties.Select(p => (p.Type, p.Unit)).SequenceEqual([("float", "°C"), ("event", ""), ("float", "мкг/м³")]), "Sensor metadata");
 Check(devices["unknown"].Unsupported.SequenceEqual(["vendor.custom"]), "Unknown capabilities");
 var ir = devices["ir"];

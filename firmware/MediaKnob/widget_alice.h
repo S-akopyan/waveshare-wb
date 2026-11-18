@@ -10,4 +10,5 @@ struct AliceEvent : WidgetMqttEvent {
 };
 bool alicePoll(AliceEvent &event);
 void aliceFocus(int index);
+void aliceOverview(bool visible);
 void aliceDiagnostics(cJSON *root);

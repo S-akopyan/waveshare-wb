@@ -46,8 +46,8 @@ public sealed class WebDashboard : UserControl
             core.WebMessageReceived += async (_, e) =>
             {
                 if (!DashboardCommand.IsTrustedOrigin(e.Source)) return;
-                var command = DashboardCommand.Parse(e.WebMessageAsJson);
-                if (command is null) { Reply("", false, "Некорректные параметры команды. Проверьте введённые данные."); return; }
+                var command = DashboardCommand.Parse(e.WebMessageAsJson, out var requestId);
+                if (command is null) { Reply(requestId ?? "", false, "Некорректные параметры команды. Проверьте введённые данные."); return; }
                 if (command.Action == "ready")
                 {
                     ready = true; Ready?.Invoke(); Reply(command.RequestId, true);

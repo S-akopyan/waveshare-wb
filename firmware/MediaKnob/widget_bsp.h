@@ -11,6 +11,7 @@ struct ImportedGlyph {
 };
 
 enum class WidgetKind : uint8_t { Group, Media, Light, Climate, Scenario };
+constexpr int WidgetCardLimit = 100;
 enum class WidgetTapMode : uint8_t { None, Toggle, Action, Range };
 struct WidgetMqttBinding {
   bool custom, switchOnly, commandState;
@@ -31,7 +32,7 @@ struct AliceBinding {
 struct WidgetCard {
   AliceBinding alice;
   char propertyReadout[96];
-  bool statusKnown, deviceOnline;
+  bool statusKnown, deviceOnline, demo, demoInitialOn;
   char id[25], parent[25], name[49], icon[25], device[97], control[97], unit[49];
   WidgetKind kind;
   char offIcon[25], mediaTap[11], mediaHold[11];
@@ -48,8 +49,9 @@ struct WidgetProfile {
   char room[49], start[25], host[1013], username[129], password[129];
   uint16_t port;
   uint8_t count;
+  uint8_t overviewTextSize;
   double encoderStepPercent;
-  WidgetCard cards[48];
+  WidgetCard cards[WidgetCardLimit];
 };
 void widgetBegin();
 void widgetLoop();
@@ -69,6 +71,7 @@ int widgetOverviewCount();
 const WidgetCard *widgetOverviewCard(int index);
 uint32_t widgetOverviewGeneration();
 uint32_t widgetOverviewColor(int index);
+uint8_t widgetOverviewTextSize();
 bool widgetOverviewOpen(const char *id);
 
 const WidgetGlyph *widgetCardGlyph(const WidgetCard &card);

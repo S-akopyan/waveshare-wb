@@ -11,16 +11,26 @@ public sealed record DashboardCommand(string RequestId, string Action, string? T
     public static bool IsTrustedOrigin(string source) => Uri.TryCreate(source, UriKind.Absolute, out var uri) &&
         uri.Scheme == "https" && uri.Host == "mediaknob.local" && uri.IsDefaultPort && uri.UserInfo.Length == 0;
 
-    public static DashboardCommand? Parse(string json)
+    private const int StandardCommandLimit = 20_000;
+    // WebView may escape a character as six JSON characters. The canonical
+    // envelope is still checked against the firmware limit on save.
+    private const int ProfileCommandLimit = WidgetProfile.MaxEnvelopeBytes * 6 + 1024;
+
+    public static DashboardCommand? Parse(string json) => Parse(json, out _);
+
+    public static DashboardCommand? Parse(string json, out string? requestId)
     {
-        if (json.Length > 20000) return null;
+        requestId = null;
+        if (json.Length > ProfileCommandLimit) return null;
         try
         {
             using var doc = JsonDocument.Parse(json); var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return null;
             string? Read(string name, int maximum = 256) => root.TryGetProperty(name, out var field) && field.ValueKind == JsonValueKind.String && field.GetString() is { } value && value.Length <= maximum ? value : null;
             var id = Read("requestId", 80); var action = Read("action", 32);
-            if (string.IsNullOrEmpty(id) || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') || action is null) return null;
+            if (string.IsNullOrEmpty(id) || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')) return null;
+            requestId = id;
+            if (action is null || (action != "profileSave" && json.Length > StandardCommandLimit)) return null;
             var target = Read("target", 24);
             bool TargetValid() => target == "master" || target is { Length: 20 } && target.StartsWith("app:", StringComparison.Ordinal) && target[4..].All(Uri.IsHexDigit);
             bool PortValid(string? port) => port is { Length: >= 4 and <= 9 } && port.StartsWith("COM", StringComparison.Ordinal) && port[3..].All(char.IsAsciiDigit);

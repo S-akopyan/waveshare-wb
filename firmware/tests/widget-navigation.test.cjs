@@ -6,7 +6,8 @@ const source = fs.readFileSync(path.join(__dirname, '../MediaKnob/widget_bsp.cpp
 const begin = source.indexOf('{', source.indexOf('static int siblingCard('));
 let depth = 1, end = begin + 1;
 for (; depth; end++) { if (source[end] === '{') depth++; if (source[end] === '}') depth--; }
-const body = source.slice(begin + 1, end - 1).replace(/const char \*/g, 'const ').replace(/\bint\s+/g, 'let ').replace(/WidgetKind::Group/g, 'WidgetKind.Group');
+const body = source.slice(begin + 1, end - 1).replace(/const char \*/g, 'const ').replace(/\bint\s+/g, 'let ')
+  .replaceAll('->', '.').replaceAll('WidgetKind::', 'WidgetKind.');
 const sibling = new Function('profile', 'current', 'direction', 'strcmp', 'WidgetKind', body);
 const cards = [
   {id:'media',parent:'',kind:'media'}, {id:'room',parent:'',kind:'group'},

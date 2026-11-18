@@ -9,7 +9,7 @@ namespace Waveshare.Core;
 
 public sealed record WidgetCard(string Id, string Parent = "", string Kind = "media", string Name = "Мультимедиа",
     string Icon = "music", string Device = "", string Control = "", double Min = 0, double Max = 100,
-    double Step = 1, string Unit = "%", string Color = "", WidgetMqttBinding? Mqtt = null, double? StepPercent = null, string? OffColor = null, string? OffIcon = null, string? ArtData = null, string? OffArtData = null, string? MediaTap = null, string? MediaHold = null, AliceBinding? Alice = null);
+    double Step = 1, string Unit = "%", string Color = "", WidgetMqttBinding? Mqtt = null, double? StepPercent = null, string? OffColor = null, string? OffIcon = null, string? ArtData = null, string? OffArtData = null, string? MediaTap = null, string? MediaHold = null, AliceBinding? Alice = null, bool? DemoInitialOn = null);
 
 public sealed record AliceProperty(string Type, string Instance, string Unit = "");
 
@@ -82,10 +82,10 @@ public sealed record WidgetProfileEnvelope(WidgetProfile Profile, BrokerConfigur
 }
 
 public sealed record WidgetProfile(string Room, string Start, IReadOnlyList<WidgetCard> Cards, int V = 1,
-    double? EncoderStepPercent = null)
+    double? EncoderStepPercent = null, int? OverviewTextSize = null)
 {
-    public const int MaxEnvelopeBytes = 12288;
-    public const int MaxCards = 48;
+    public const int MaxEnvelopeBytes = 128 * 1024;
+    public const int MaxCards = 100;
     public const int MaxDepth = 6;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
@@ -118,7 +118,9 @@ public sealed record WidgetProfile(string Room, string Start, IReadOnlyList<Widg
         if (V != 1) throw new InvalidDataException("Profile version must be 1.");
         CheckText(Room, 1, 48, "Room");
         CheckPercent(EncoderStepPercent);
-        if (Cards is null || Cards.Count is < 1 or > MaxCards) throw new InvalidDataException("Profile must contain between 1 and 48 cards.");
+        if (OverviewTextSize is not (null or 16 or 18 or 22))
+            throw new InvalidDataException("Допустимые размеры подписей: 16, 18 или 22.");
+        if (Cards is null || Cards.Count is < 1 or > MaxCards) throw new InvalidDataException($"Profile must contain between 1 and {MaxCards} cards.");
         var byId = new Dictionary<string, WidgetCard>(StringComparer.Ordinal);
         foreach (var card in Cards)
         {
@@ -151,6 +153,9 @@ public sealed record WidgetProfile(string Room, string Start, IReadOnlyList<Widg
                 (card.Mqtt is null && card.Step > card.Max - card.Min))
                 throw new InvalidDataException($"Card '{card.Id}' needs finite min < max and a positive step no larger than the range.");
             CheckPercent(card.StepPercent);
+            if (card.DemoInitialOn.HasValue && (card.Kind != "light" || card.Mqtt != null || card.Alice != null ||
+                card.Device.Length != 0 || card.Control.Length != 0))
+                throw new InvalidDataException("Демонстрационная карточка должна иметь локальное управление.");
             if (card.Alice is { } alice)
             {
                 if (card.Kind != "light" || card.Mqtt != null || card.Device.Length != 0 || card.Control.Length != 0)
@@ -203,7 +208,7 @@ public sealed record WidgetProfile(string Room, string Start, IReadOnlyList<Widg
     }
 
     private byte[] SerializeUnchecked(BrokerConfiguration broker) =>
-        JsonSerializer.SerializeToUtf8Bytes(new { V, Room, Start, Cards, Broker = broker, EncoderStepPercent }, JsonOptions);
+        JsonSerializer.SerializeToUtf8Bytes(new { V, Room, Start, Cards, Broker = broker, EncoderStepPercent, OverviewTextSize }, JsonOptions);
 
     public static WidgetProfileEnvelope DeserializeEnvelope(byte[] bytes)
     {
@@ -221,7 +226,8 @@ public sealed record WidgetProfile(string Room, string Start, IReadOnlyList<Widg
                 if (!root.TryGetProperty(key, out _)) throw new InvalidDataException($"Profile envelope is missing '{key}'.");
             var profile = new WidgetProfile(root.GetProperty("room").GetString()!, root.GetProperty("start").GetString()!,
                 root.GetProperty("cards").Deserialize<WidgetCard[]>(JsonOptions)!, root.GetProperty("v").GetInt32(),
-                root.TryGetProperty("encoderStepPercent", out var step) ? step.GetDouble() : null);
+                root.TryGetProperty("encoderStepPercent", out var step) ? step.GetDouble() : null,
+                root.TryGetProperty("overviewTextSize", out var textSize) ? textSize.GetInt32() : null);
             var broker = root.GetProperty("broker").Deserialize<BrokerConfiguration>(JsonOptions)
                 ?? throw new InvalidDataException("Broker configuration is required.");
             profile.Validate();
@@ -238,7 +244,7 @@ public sealed record WidgetProfile(string Room, string Start, IReadOnlyList<Widg
 
     private static void EnsureSize(byte[] bytes)
     {
-        if (bytes.Length > MaxEnvelopeBytes) throw new InvalidDataException("Profile envelope exceeds the 12288-byte UTF8 limit.");
+        if (bytes.Length > MaxEnvelopeBytes) throw new InvalidDataException($"Profile envelope exceeds the {MaxEnvelopeBytes / 1024} KiB UTF8 limit.");
     }
 
     private static bool IsIdentifier(string? value) => value is { Length: >= 1 and <= 24 } &&

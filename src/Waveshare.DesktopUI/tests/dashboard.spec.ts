@@ -2,6 +2,20 @@ import { test, expect } from '@playwright/test'
 import type { WidgetCard } from '../src/widgets'
 import type { AliceAccount } from '../src/bridge'
 
+test('overview text size is included in the saved knob profile', async ({ page }) => {
+  await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
+  const textSize = page.getByRole('combobox', { name: 'Размер подписей на панели' })
+  await expect(textSize).toHaveText('Обычный')
+  await textSize.click()
+  await page.getByRole('option', { name: 'Крупный', exact: true }).click()
+  await page.getByRole('button', { name: 'Сохранить и передать' }).click()
+  const profile = await page.evaluate(() => {
+    const native = window as unknown as { commands: { action: string; profile?: { overviewTextSize?: number } }[] }
+    return native.commands.findLast(command => command.action === 'profileSave')?.profile
+  })
+  expect(profile?.overviewTextSize).toBe(22)
+})
+
 test('Alice account login, catalog and mixed profile survive disconnection', async ({ page }) => {
   const clientId = '1234567890abcdef1234567890abcdef'
   const account: AliceAccount = { connected: true, clientId, devices: [{ id: 'lamp-id', name: 'Лампа', room: 'Кабинет', toggle: true,
@@ -28,6 +42,9 @@ test('Alice account login, catalog and mixed profile survive disconnection', asy
   await login.click()
   await result(true)
   await update(account)
+  const importDialog = page.getByRole('dialog', { name: 'Импортировать комнаты и устройства?' })
+  await expect(importDialog).toBeVisible()
+  await importDialog.getByRole('button', { name: 'Пропустить' }).click()
   await page.getByRole('button', { name: 'Обновить каталог' }).click()
   expect(await page.evaluate(() => (window as unknown as {commands: object[]}).commands.at(-1))).toMatchObject({ action: 'aliceCatalog' })
   await result(true)
@@ -66,6 +83,31 @@ test('Alice account login, catalog and mixed profile survive disconnection', asy
   const reverted = await page.evaluate(() => (window as unknown as { commands: { action: string; profile: { cards: WidgetCard[] } }[] })
     .commands.findLast(c => c.action === 'profileSave')!.profile.cards.find(c => c.id === 'media'))
   expect(reverted?.alice).toBeUndefined()
+})
+test('Alice imports room groups and bound cards into the saved profile', async ({ page }) => {
+  const alice: AliceAccount = {
+    connected: true, clientId: '', scenarios: [],
+    rooms: [{ id: 'office', name: 'Кабинет' }],
+    devices: [{
+      id: 'office-light', name: 'Лампа', room: 'Кабинет', roomId: 'office', type: 'devices.types.light.lamp', toggle: true,
+      ranges: [{ instance: 'brightness', min: 1, max: 100, step: 1, unit: '%' }],
+    }],
+  }
+  await page.evaluate(payload => (window as unknown as { pushNative: (message: unknown) => void }).pushNative({ type: 'state', payload }), { ...snapshot, alice })
+  await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
+  await page.getByRole('button', { name: 'Импортировать комнаты и устройства', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Импортировать комнаты и устройства?' })
+  await dialog.getByRole('button', { name: 'Импортировать и сохранить' }).click()
+  const saved = await page.evaluate(() => {
+    const native = window as unknown as { commands: { action: string; profile: { cards: WidgetCard[] } }[] }
+    return native.commands.findLast(command => command.action === 'profileSave')!.profile.cards
+  })
+  const room = saved.find(card => card.name === 'Кабинет')
+  expect(room?.kind).toBe('group')
+  expect(saved.find(card => card.name === 'Лампа')).toMatchObject({
+    parent: room?.id, alice: { deviceId: 'office-light', toggle: true, range: 'brightness' },
+  })
+  expect(saved.some(card => card.id === 'media')).toBe(true)
 })
 test('Alice saves typed custom commands, relative ranges and sensor-only cards', async ({ page }) => {
   const alice: AliceAccount = { connected: true, clientId: '', scenarios: [], devices: [

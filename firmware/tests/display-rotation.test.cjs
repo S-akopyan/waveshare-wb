@@ -1,7 +1,8 @@
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const firmware = path.join(__dirname, '../MediaKnob');
 const source = fs.readFileSync(path.join(firmware, 'lcd_bsp.c'), 'utf8');
-const lvgl = path.join(__dirname, '../../.tools/firmware/vendor/ESP32-S3-Knob-Touch-LCD-1.8-Demo/Arduino/libraries/lvgl/src/core');
+const toolRoot = process.env.WAVESHARE_TOOL_ROOT || path.join(__dirname, '../..');
+const lvgl = path.join(toolRoot, '.tools/firmware/vendor/ESP32-S3-Knob-Touch-LCD-1.8-Demo/Arduino/libraries/lvgl/src/core');
 const input = fs.readFileSync(path.join(lvgl, 'lv_indev.c'), 'utf8');
 const refresh = fs.readFileSync(path.join(lvgl, 'lv_refr.c'), 'utf8');
 const display = { hor_res: 360, ver_res: 360, rotated: 0, sw_rotate: 0 };

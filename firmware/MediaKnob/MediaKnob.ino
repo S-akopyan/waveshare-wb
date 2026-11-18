@@ -31,7 +31,7 @@ static lv_obj_t *transportButtons[3];
 static constexpr int MediaButtonSize = 40, MediaButtonSpacing = 60, MediaButtonHitPadding = 10;
 static_assert(MediaButtonSize + 2 * MediaButtonHitPadding <= MediaButtonSpacing, "media hit zones must not overlap");
 static bool menuOpen = false, touchMoved = false;
-static bool swipeHandled = false;
+static bool contactHandled = false;
 static lv_point_t touchOrigin;
 static uint32_t touchStarted = 0;
 static uint32_t menuLastUsed = 0;
@@ -54,7 +54,7 @@ static void hello(bool wifi = false)
 {
   cJSON *root = cJSON_CreateObject();
   cJSON_AddStringToObject(root,"type","hello"); cJSON_AddNumberToObject(root,"version",1);
-  cJSON_AddStringToObject(root,"firmware","MediaKnob-0.18.0");
+  cJSON_AddStringToObject(root,"firmware","MediaKnob-0.19.11");
   cJSON_AddNumberToObject(root,"brightness",displayBrightness); powerAddState(root);
   char *message = cJSON_PrintUnformatted(root);
   if (message) { if (wifi) networkSend(message); else Serial.println(message); cJSON_free(message); }
@@ -98,15 +98,15 @@ static void trackTouch(lv_event_t *event)
   if (!input) return;
   lv_point_t point; lv_indev_get_point(input, &point);
   if (lv_event_get_code(event) == LV_EVENT_PRESSED)
-  { touchOrigin = point; touchMoved = false; swipeHandled = false; touchStarted = millis(); }
+  { touchOrigin = point; touchMoved = false; contactHandled = false; touchStarted = millis(); }
   else
   {
     const int dx = point.x - touchOrigin.x, dy = point.y - touchOrigin.y;
     if (TouchPolicy::moved(dx, dy)) touchMoved = true;
     const auto direction = TouchPolicy::swipe(dx, dy);
-    if (!swipeHandled && direction != TouchPolicy::Swipe::None)
+    if (!contactHandled && direction != TouchPolicy::Swipe::None)
     {
-      swipeHandled = true; touchMoved = true;
+      contactHandled = true; touchMoved = true;
       dispatchSwipe(direction);
       if (lv_event_get_code(event) != LV_EVENT_RELEASED) lv_indev_wait_release(input);
     }
@@ -114,21 +114,22 @@ static void trackTouch(lv_event_t *event)
   if (menuOpen) menuLastUsed = millis();
 }
 
-static void mediaGesture(const char *action)
+static bool mediaGesture(const char *action)
 {
-  if (!strcmp(action,"none"))return;
-  if (strcmp(action,"mute")){sendCommand(action);return;}
-  if (!online || !mixerAvailable)return;
+  if (!online || !strcmp(action,"none")) return false;
+  if (strcmp(action,"mute")) { sendCommand(action); return true; }
+  if (!mixerAvailable) return false;
   powerHaptic();
   char command[120]; snprintf(command,sizeof(command),"{\"type\":\"mixer_mute\",\"target\":\"%s\"}",mixerTarget);
   if(stateFromWifi)networkSend(command);else Serial.println(command);
+  return true;
 }
 static void onCenter(lv_event_t *event)
 {
-  if (touchMoved) return;
+  if (touchMoved || contactHandled) return;
   if (!widgetMediaActive())
   {
-    if (lv_event_get_code(event) == LV_EVENT_LONG_PRESSED && widgetHold()) powerHaptic();
+    if (lv_event_get_code(event) == LV_EVENT_LONG_PRESSED && widgetHold()) { contactHandled = true; powerHaptic(); }
     if (lv_event_get_code(event) == LV_EVENT_SHORT_CLICKED && TouchPolicy::tap(touchMoved, (uint32_t)(millis() - touchStarted))) { widgetTap(); powerHaptic(); }
     return;
   }
@@ -139,7 +140,7 @@ static void onCenter(lv_event_t *event)
     if (menuOpen) { showMenu(false); powerHaptic(); }
     else mediaGesture(widgetMediaCard()->mediaTap);
   }
-  if (lv_event_get_code(event) == LV_EVENT_LONG_PRESSED) mediaGesture(widgetMediaCard()->mediaHold);
+  if (lv_event_get_code(event) == LV_EVENT_LONG_PRESSED) contactHandled = mediaGesture(widgetMediaCard()->mediaHold);
 }
 
 static void onTrack(lv_event_t *event)
@@ -454,7 +455,7 @@ static void processLine(const char *line, bool fromWifi = false)
   }
   if (strcmp(type, "ping") == 0)
   {
-    char response[350]; snprintf(response, sizeof(response), "{\"type\":\"pong\",\"version\":1,\"firmware\":\"MediaKnob-0.18.0\",\"online\":%s,\"volume\":%d,\"uptime\":%lu,\"mixerId\":\"%s\",\"iconHash\":\"%s\"}", online ? "true" : "false", currentVolume, (unsigned long)millis(), mixerTarget, iconCurrentHash());
+    char response[350]; snprintf(response, sizeof(response), "{\"type\":\"pong\",\"version\":1,\"firmware\":\"MediaKnob-0.19.11\",\"online\":%s,\"volume\":%d,\"uptime\":%lu,\"mixerId\":\"%s\",\"iconHash\":\"%s\"}", online ? "true" : "false", currentVolume, (unsigned long)millis(), mixerTarget, iconCurrentHash());
     if (fromWifi) networkSend(response); else Serial.println(response);
   }
   cJSON_Delete(root);
@@ -491,6 +492,12 @@ static void *cryptoCalloc(size_t count,size_t bytes)
 void setup()
 {
   mbedtls_platform_set_calloc_free(cryptoCalloc,heap_caps_free);
+  // A full widget profile can contain thousands of JSON nodes.
+  cJSON_Hooks jsonHooks = {
+    [](size_t bytes) { return heap_caps_malloc_prefer(bytes, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); },
+    heap_caps_free
+  };
+  cJSON_InitHooks(&jsonHooks);
   // Hardware USB is bursty: a Unicode metadata frame can be much larger than
   // the Arduino default 256-byte queue even though the nominal baud is 115200.
   if (Serial.setRxBufferSize(8192) < 8192) abort();

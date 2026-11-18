@@ -3,6 +3,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import WidgetSelect from './WidgetSelect'
 import AliceChannel from './AliceChannel'
+import { aliceDeviceIcon } from './aliceIcons'
 import type { AliceAccount } from './bridge'
 import { type MqttBinding, type WidgetCard } from './widgets'
 
@@ -18,6 +19,7 @@ export default function WidgetChannel({ card, encoderStep, account, onChange }: 
   card: WidgetCard; encoderStep: number; account?: AliceAccount; onChange: (fields: Partial<WidgetCard>) => void
 }) {
   const mqtt = bindingFor(card)
+  const demo = card.demoInitialOn != null
   const tap = mqtt.tapMode ?? 'none'
   const switchOnly = (mqtt.controlType ?? (tap === 'toggle' && !mqtt.rangeState && !mqtt.rangeCommand ? 'switch' : 'range')) === 'switch'
   const toggleFields = () => {
@@ -37,19 +39,31 @@ export default function WidgetChannel({ card, encoderStep, account, onChange }: 
       value={mqtt[key] ?? fallback} onChange={e => setMqtt({ [key]: e.target.value })} /></div>
 
   return <div className="widget-channel">
-    <div className="field"><Label htmlFor="card-source">Источник</Label><WidgetSelect id="card-source" value={card.alice ? 'alice' : card.kind === 'media' ? 'media' : 'mqtt'}
-      options={[{ value: 'mqtt', label: 'Устройство MQTT' }, { value: 'media', label: 'Мультимедиа ПК' }, { value: 'alice', label: 'Дом с Алисой' }]}
+    <div className="field"><Label htmlFor="card-source">Источник</Label><WidgetSelect id="card-source" value={demo ? 'demo' : card.alice ? 'alice' : card.kind === 'media' ? 'media' : 'mqtt'}
+      options={[{ value: 'mqtt', label: 'Устройство MQTT' }, { value: 'media', label: 'Мультимедиа ПК' }, { value: 'alice', label: 'Дом с Алисой' }, { value: 'demo', label: 'Демонстрация' }]}
       onChange={source => {
-        if (source === 'alice') onChange({ kind: 'light', alice: { deviceId: '' }, device: '', control: '', mqtt: undefined,
+        if (source === 'demo') onChange({ kind: 'light', demoInitialOn: true, alice: undefined, mqtt: undefined, device: '', control: '', mediaTap: undefined, mediaHold: undefined })
+        else if (source === 'alice') onChange({ kind: 'light', demoInitialOn: undefined, alice: { deviceId: '' }, device: '', control: '', mqtt: undefined,
           mediaTap: undefined, mediaHold: undefined, min: 0, max: 100, step: 1, unit: '' })
-        else if (source === 'media') onChange({ kind: 'media', alice: undefined, device: '', control: '', mqtt: undefined, stepPercent: undefined, step: 1, min: 0, max: 100 })
-        else onChange({ kind: 'light', alice: undefined, icon: card.icon === 'music' ? 'light' : card.icon, device: '', control: '', mqtt: {} })
+        else if (source === 'media') onChange({ kind: 'media', demoInitialOn: undefined, alice: undefined, device: '', control: '', mqtt: undefined, stepPercent: undefined, step: 1, min: 0, max: 100 })
+        else onChange({ kind: 'light', demoInitialOn: undefined, alice: undefined, icon: card.icon === 'music' ? 'light' : card.icon, device: '', control: '', mqtt: {} })
       }} /></div>
-    {card.alice && <AliceChannel binding={card.alice} account={account} onChange={onChange} />}
+    {demo && <div className="field"><Label htmlFor="demo-state">Начальное состояние</Label>
+      <WidgetSelect id="demo-state" value={card.demoInitialOn ? 'on' : 'off'}
+        options={[{ value: 'on', label: 'Включено' }, { value: 'off', label: 'Выключено' }]}
+        onChange={state => onChange({ demoInitialOn: state === 'on' })} /></div>}
+    {card.alice && <AliceChannel binding={card.alice} account={account} onChange={fields => {
+      const nextDevice = account?.devices.find(device => device.id === fields.alice?.deviceId)
+      const previousDevice = account?.devices.find(device => device.id === card.alice?.deviceId)
+      const defaultIcon = card.icon === 'light' || card.icon === 'music' || card.icon === aliceDeviceIcon(previousDevice?.type)
+      onChange(nextDevice && nextDevice.id !== card.alice?.deviceId && defaultIcon && !card.artData
+        ? { ...fields, icon: aliceDeviceIcon(nextDevice.type) }
+        : fields)
+    }} />}
     {card.kind === 'media' && <section className="widget-control-section widget-profile-fields">{(['mediaTap','mediaHold'] as const).map(key =>
       <div key={key} className="field"><Label htmlFor={key}>{key === 'mediaTap' ? 'Касание экрана' : 'Долгое удержание'}</Label>
         <WidgetSelect id={key} value={card[key] ?? (key === 'mediaTap' ? 'play_pause' : 'mute')} options={mediaActions} onChange={value => onChange({[key]:value})}/></div>)}</section>}
-    {card.kind !== 'media' && !card.alice && <>
+    {card.kind !== 'media' && !card.alice && !demo && <>
       <div className="field"><Label htmlFor="mqtt-control-type">Тип устройства</Label>
         <WidgetSelect id="mqtt-control-type" value={switchOnly ? 'switch' : 'range'}
           options={[{value:'range',label:'Регулятор'}, {value:'switch',label:'Выключатель (Вкл / Выкл)'}]}

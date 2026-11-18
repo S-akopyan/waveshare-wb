@@ -12,6 +12,22 @@ public static class WidgetProfileChecks
         check(DeviceCommand.Parse("""{"type":"profile_error","reason":"invalid profile","transfer":"0123456789abcdef0123456789abcdef"}""") is { Type: "profile_error", Value: "invalid profile" }, "profile errors preserve correlated reason");
         var profile = WidgetProfile.Default();
         profile.Validate();
+        foreach (int size in new[] { 16, 18, 22 })
+        {
+            var configuredText = profile with { OverviewTextSize = size };
+            check(WidgetProfile.DeserializeEnvelope(configuredText.SerializeEnvelope(new(""))).Profile.OverviewTextSize == size,
+                $"overview text size {size} survives profile roundtrip");
+        }
+        var largeDashboardProfile = new WidgetProfile("Тестовая комната", "demo-0",
+            Enumerable.Range(0, 98).Select(i => new WidgetCard($"demo-{i}", Kind: "light",
+                Name: "Тестовое устройство", DemoInitialOn: i % 2 == 0)).ToArray(), OverviewTextSize: 22);
+        largeDashboardProfile.Validate();
+        var dashboardJson = JsonSerializer.Serialize(new { requestId = "size-save", action = "profileSave", profile = largeDashboardProfile, broker = new { host = "", port = 1883 } });
+        check(dashboardJson.Length > 20_000 && DashboardCommand.Parse(dashboardJson, out var savedRequestId) is { Action: "profileSave" } &&
+            savedRequestId == "size-save", "desktop bridge accepts caption changes for 98 cards");
+        var oversizedStandardCommand = dashboardJson.Replace("\"profileSave\"", "\"refresh\"", StringComparison.Ordinal);
+        check(DashboardCommand.Parse(oversizedStandardCommand, out var refusedRequestId) is null && refusedRequestId == "size-save",
+            "ordinary commands keep the shorter size limit and a correlated rejection");
         check(profile.Start == "media" && profile.Cards.Count == 3 && profile.Cards.Count(c => c.Kind == "group") == 2, "default profile starts media with two empty groups");
         bool Rejects(Action action)
         {
@@ -64,7 +80,12 @@ public static class WidgetProfileChecks
         var sixLevels = Enumerable.Range(0, 6).Select(i => new WidgetCard("g" + i, Parent: i == 0 ? "" : "g" + (i - 1), Kind: "group")).ToArray();
         With(sixLevels).Validate();
         check(Rejects(() => With([.. sixLevels, new("deep", Parent: "g5")]).Validate()), "nesting beyond six levels rejected");
-        check(Rejects(() => With(Enumerable.Range(0, 49).Select(i => new WidgetCard("a" + i)).ToArray()).Validate()), "card count bounded at 48");
+        var hundred = With([new("room", Kind: "group"), .. Enumerable.Range(1, 99).Select(i =>
+            new WidgetCard($"lamp-{i}", Parent: "room", Kind: "light", Alice: new($"alice-id-{i}", Range: "brightness", Toggle: true)))]);
+        var hundredBytes = hundred.SerializeEnvelope(new(""));
+        check(hundredBytes.Length > 12288 && WidgetProfile.DeserializeEnvelope(hundredBytes).Profile.Cards.Count == 100,
+            "100 grouped cards persist and roundtrip beyond the legacy transfer limit");
+        check(Rejects(() => (hundred with { Cards = [.. hundred.Cards, new("overflow")] }).Validate()), "card count bounded at 100");
         (profile with { Room = new string('я', 24) }).Validate();
         check(Rejects(() => (profile with { Room = new string('я', 25) }).Validate()), "room bound counts UTF8 bytes");
         check(Rejects(() => With(new WidgetCard("a", Name: new string('я', 25))).Validate()), "card name bound counts UTF8 bytes");
@@ -89,9 +110,12 @@ public static class WidgetProfileChecks
         check(Rejects(() => profile.SerializeEnvelope(broker with { Password = "secret\0suffix" })), "broker password rejects NUL truncation");
         check(Rejects(() => With(new WidgetCard("a", Min: -double.MaxValue, Max: double.MaxValue)).Validate()), "finite endpoints cannot produce an infinite range");
         check(Rejects(() => profile.SerializeEnvelope(broker with { Host = "mqtt://example.com/path" })), "broker rejects URL and path");
-        var large = With(Enumerable.Range(0, 48).Select(i => new WidgetCard("a" + i, Kind: "light", Name: new string('я', 24), Device: new string('d', 96), Control: new string('c', 96))).ToArray());
+        var largeBinding = new WidgetMqttBinding(RangeState: new('s', 240), RangeCommand: new('r', 240), TapMode: "toggle",
+            TapState: new('t', 240), OnTopic: new('n', 240), OffTopic: new('f', 240), OnPayload: new('+', 256),
+            OffPayload: new('-', 256), HoldTopic: new('h', 240), HoldPayload: new('x', 256));
+        var large = With(Enumerable.Range(0, 100).Select(i => new WidgetCard("a" + i, Kind: "light", Mqtt: largeBinding)).ToArray());
         check(Rejects(() => large.SerializeEnvelope(new(""))), "total UTF8 envelope size bounded");
-        check(Rejects(() => WidgetProfile.DeserializeEnvelope(new byte[12289])), "oversized incoming envelope rejected before parsing");
+        check(Rejects(() => WidgetProfile.DeserializeEnvelope(new byte[WidgetProfile.MaxEnvelopeBytes + 1])), "oversized incoming envelope rejected before parsing");
         check(Rejects(() => WidgetProfile.DeserializeEnvelope(Encoding.UTF8.GetBytes("{}"))), "envelope requires all top-level fields");
         check(Rejects(() => WidgetProfile.DeserializeEnvelope(Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(bytes).Replace("\"v\":1", "\"v\":1,\"v\":1", StringComparison.Ordinal)))), "duplicate JSON properties rejected");
         check(Rejects(() => WidgetProfile.DeserializeEnvelope([0xff])), "invalid incoming UTF8 rejected");

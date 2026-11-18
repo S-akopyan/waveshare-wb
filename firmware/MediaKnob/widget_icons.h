@@ -178,8 +178,229 @@ static const WidgetGlyphStroke glyph_38[] = {{glyph_38_0,17},{glyph_38_1,3}};
 static const uint8_t glyph_39_0[] = {16,4,32,4,34,12,42,16,46,24,40,32,34,34,32,44,16,44,14,36,6,32,2,24,8,16,14,14,16,4};
 static const uint8_t glyph_39_1[] = {32,24,31,27,30,30,27,31,24,32,21,31,18,30,17,27,16,24,17,21,18,18,21,17,24,16,27,17,30,18,31,21,32,24};
 static const WidgetGlyphStroke glyph_39[] = {{glyph_39_0,15},{glyph_39_1,17}};
-static const uint8_t glyph_40_0[] = {4,12,16,12,22,18,44,18,44,42,4,42,4,12};
-static const WidgetGlyphStroke glyph_40[] = {{glyph_40_0,7}};
+static const uint8_t glyph_40_0[] = {8,38,8,8,40,8,40,18,24,18,24,22};
+static const uint8_t glyph_40_1[] = {10,38,42,38,42,42,8,42,8,38};
+static const uint8_t glyph_40_2[] = {16,24,32,24,30,34,18,34,16,24};
+static const uint8_t glyph_40_3[] = {32,26,38,26,36,30,32,30};
+static const uint8_t glyph_40_4[] = {13,14,17,14};
+static const WidgetGlyphStroke glyph_40[] = {{glyph_40_0,6},{glyph_40_1,5},{glyph_40_2,5},{glyph_40_3,4},{glyph_40_4,2}};
+static const uint8_t glyph_41_0[] = {12,6,36,6,42,14,42,38,36,44,12,44,6,38,6,14,12,6};
+static const uint8_t glyph_41_1[] = {6,20,42,20};
+static const uint8_t glyph_41_2[] = {18,12,30,12};
+static const uint8_t glyph_41_3[] = {14,25,34,25,34,38,14,38,14,25};
+static const uint8_t glyph_41_4[] = {22,27,26,27,26,34,22,34,22,27};
+static const WidgetGlyphStroke glyph_41[] = {{glyph_41_0,9},{glyph_41_1,2},{glyph_41_2,2},{glyph_41_3,5},{glyph_41_4,5}};
+static const uint8_t glyph_42_0[] = {16,10,32,10,38,36,34,42,14,42,10,36,16,10};
+static const uint8_t glyph_42_1[] = {18,6,30,6};
+static const uint8_t glyph_42_2[] = {12,28,4,18,14,18};
+static const uint8_t glyph_42_3[] = {33,14,40,14,44,18,44,26,40,32,37,32};
+static const uint8_t glyph_42_4[] = {20,22,20,34};
+static const WidgetGlyphStroke glyph_42[] = {{glyph_42_0,7},{glyph_42_1,2},{glyph_42_2,3},{glyph_42_3,6},{glyph_42_4,2}};
+static const uint8_t glyph_43_0[] = {8,19,40,19,40,32,36,40,12,40,8,32,8,19};
+static const uint8_t glyph_43_1[] = {8,19,12,12,36,12,40,19};
+static const uint8_t glyph_43_2[] = {20,12,20,7,28,7,28,12};
+static const uint8_t glyph_43_3[] = {4,22,8,22};
+static const uint8_t glyph_43_4[] = {40,22,44,22};
+static const uint8_t glyph_43_5[] = {18,26,30,26,30,32,18,32,18,26};
+static const WidgetGlyphStroke glyph_43[] = {{glyph_43_0,7},{glyph_43_1,4},{glyph_43_2,4},{glyph_43_3,2},{glyph_43_4,2},{glyph_43_5,5}};
+static const uint8_t glyph_44_0[] = {8,5,40,5,40,43,8,43,8,5};
+static const uint8_t glyph_44_1[] = {8,16,40,16};
+static const uint8_t glyph_44_2[] = {14,10,24,10};
+static const uint8_t glyph_44_3[] = {33,10,35,10};
+static const uint8_t glyph_44_4[] = {14,34,14,26,20,26,20,34,28,34,28,23,34,23,34,34,14,34};
+static const WidgetGlyphStroke glyph_44[] = {{glyph_44_0,5},{glyph_44_1,2},{glyph_44_2,2},{glyph_44_3,2},{glyph_44_4,9}};
+static const uint8_t glyph_45_0[] = {12,42,8,36,12,20,36,20,40,36,36,42,12,42};
+static const uint8_t glyph_45_1[] = {8,36,40,36};
+static const uint8_t glyph_45_2[] = {15,14,15,10,20,6};
+static const uint8_t glyph_45_3[] = {24,14,24,10,29,4};
+static const uint8_t glyph_45_4[] = {33,14,33,10,38,6};
+static const uint8_t glyph_45_5[] = {24,25,20,30,24,33,28,30,24,25};
+static const WidgetGlyphStroke glyph_45[] = {{glyph_45_0,7},{glyph_45_1,2},{glyph_45_2,3},{glyph_45_3,3},{glyph_45_4,3},{glyph_45_5,5}};
+static const uint8_t glyph_46_0[] = {5,36,17,24,41,24,43,38,5,38,5,36};
+static const uint8_t glyph_46_1[] = {18,24,22,12,34,12,38,24};
+static const uint8_t glyph_46_2[] = {5,32,42,32};
+static const uint8_t glyph_46_3[] = {41,24,45,20,45,14};
+static const WidgetGlyphStroke glyph_46[] = {{glyph_46_0,6},{glyph_46_1,4},{glyph_46_2,2},{glyph_46_3,3}};
+static const uint8_t glyph_47_0[] = {9,40,4,30,4,18,10,8,20,4,29,5,39,12,44,24,42,34,37,40};
+static const uint8_t glyph_47_1[] = {24,34,34,15};
+static const uint8_t glyph_47_2[] = {24,30,20,34,24,38,28,34,24,30};
+static const uint8_t glyph_47_3[] = {11,29,14,28};
+static const uint8_t glyph_47_4[] = {13,16,16,18};
+static const uint8_t glyph_47_5[] = {24,11,24,14};
+static const uint8_t glyph_47_6[] = {36,28,39,29};
+static const WidgetGlyphStroke glyph_47[] = {{glyph_47_0,10},{glyph_47_1,2},{glyph_47_2,5},{glyph_47_3,2},{glyph_47_4,2},{glyph_47_5,2},{glyph_47_6,2}};
+static const uint8_t glyph_48_0[] = {4,11,14,21,24,25,34,21,44,11};
+static const uint8_t glyph_48_1[] = {11,18,8,24,8,30,13,33,17,29,17,24,16,22};
+static const uint8_t glyph_48_2[] = {24,25,20,33,21,40,27,40,28,33,24,25};
+static const uint8_t glyph_48_3[] = {32,22,31,24,31,29,35,33,40,30,40,24,37,18};
+static const WidgetGlyphStroke glyph_48[] = {{glyph_48_0,5},{glyph_48_1,7},{glyph_48_2,6},{glyph_48_3,7}};
+static const uint8_t glyph_49_0[] = {8,9,8,40};
+static const uint8_t glyph_49_1[] = {8,32,17,32,24,25};
+static const uint8_t glyph_49_2[] = {14,24,19,13,34,13,40,24,14,24};
+static const uint8_t glyph_49_3[] = {20,30,18,34};
+static const uint8_t glyph_49_4[] = {29,31,29,36};
+static const uint8_t glyph_49_5[] = {36,30,39,34};
+static const WidgetGlyphStroke glyph_49[] = {{glyph_49_0,2},{glyph_49_1,3},{glyph_49_2,5},{glyph_49_3,2},{glyph_49_4,2},{glyph_49_5,2}};
+static const uint8_t glyph_50_0[] = {7,15,11,11,37,11,41,15,41,33,37,37,11,37,7,33,7,15};
+static const uint8_t glyph_50_1[] = {7,24,41,24};
+static const uint8_t glyph_50_2[] = {14,17,18,17};
+static const uint8_t glyph_50_3[] = {24,17,28,17};
+static const uint8_t glyph_50_4[] = {33,17,36,17};
+static const uint8_t glyph_50_5[] = {14,31,18,31};
+static const uint8_t glyph_50_6[] = {24,31,28,31};
+static const uint8_t glyph_50_7[] = {33,31,36,31};
+static const WidgetGlyphStroke glyph_50[] = {{glyph_50_0,9},{glyph_50_1,2},{glyph_50_2,2},{glyph_50_3,2},{glyph_50_4,2},{glyph_50_5,2},{glyph_50_6,2},{glyph_50_7,2}};
+static const uint8_t glyph_51_0[] = {11,21,17,6,31,6,37,21,11,21};
+static const uint8_t glyph_51_1[] = {24,21,24,42};
+static const uint8_t glyph_51_2[] = {13,42,35,42};
+static const uint8_t glyph_51_3[] = {31,21,31,29};
+static const WidgetGlyphStroke glyph_51[] = {{glyph_51_0,5},{glyph_51_1,2},{glyph_51_2,2},{glyph_51_3,2}};
+static const uint8_t glyph_52_0[] = {5,11,43,11,43,37,5,37,5,11};
+static const uint8_t glyph_52_1[] = {10,17,26,17,26,25,10,25,10,17};
+static const uint8_t glyph_52_2[] = {38,24,36,20,32,20,30,24,32,28,36,28,38,24};
+static const uint8_t glyph_52_3[] = {10,31,13,31};
+static const uint8_t glyph_52_4[] = {18,31,21,31};
+static const WidgetGlyphStroke glyph_52[] = {{glyph_52_0,5},{glyph_52_1,5},{glyph_52_2,7},{glyph_52_3,2},{glyph_52_4,2}};
+static const uint8_t glyph_53_0[] = {7,23,13,16,35,16,41,23,41,35,7,35,7,23,41,23};
+static const uint8_t glyph_53_1[] = {12,29,16,29};
+static const uint8_t glyph_53_2[] = {31,29,35,29};
+static const uint8_t glyph_53_3[] = {16,11,20,7,28,7,32,11};
+static const WidgetGlyphStroke glyph_53[] = {{glyph_53_0,8},{glyph_53_1,2},{glyph_53_2,2},{glyph_53_3,4}};
+static const uint8_t glyph_54_0[] = {4,31,13,31,20,24,28,24,35,31,44,31};
+static const uint8_t glyph_54_1[] = {4,37,16,37,22,32,26,32,32,37,44,37};
+static const uint8_t glyph_54_2[] = {24,24,24,12};
+static const uint8_t glyph_54_3[] = {12,12,36,12};
+static const uint8_t glyph_54_4[] = {16,6,32,6,36,12,12,12,16,6};
+static const WidgetGlyphStroke glyph_54[] = {{glyph_54_0,6},{glyph_54_1,6},{glyph_54_2,2},{glyph_54_3,2},{glyph_54_4,5}};
+static const uint8_t glyph_55_0[] = {6,33,42,33,38,42,10,42,6,33};
+static const uint8_t glyph_55_1[] = {13,33,13,28,19,24,24,29,29,24,35,28,35,33};
+static const uint8_t glyph_55_2[] = {24,5,17,15,17,19,21,23,27,23,31,19,31,15,24,5};
+static const WidgetGlyphStroke glyph_55[] = {{glyph_55_0,5},{glyph_55_1,7},{glyph_55_2,8}};
+static const uint8_t glyph_56_0[] = {8,9,30,9,30,28,23,32,14,32,8,27,8,9};
+static const uint8_t glyph_56_1[] = {8,15,30,15};
+static const uint8_t glyph_56_2[] = {16,23,22,23};
+static const uint8_t glyph_56_3[] = {23,32,32,32,36,28,43,28,40,39,34,43,12,43,8,39,8,36,23,36,23,32};
+static const WidgetGlyphStroke glyph_56[] = {{glyph_56_0,7},{glyph_56_1,2},{glyph_56_2,2},{glyph_56_3,11}};
+static const uint8_t glyph_57_0[] = {11,8,16,4,32,4,37,8,37,41,33,45,15,45,11,41,11,8};
+static const uint8_t glyph_57_1[] = {18,10,30,10};
+static const uint8_t glyph_57_2[] = {17,23,31,23};
+static const uint8_t glyph_57_3[] = {17,29,31,29};
+static const uint8_t glyph_57_4[] = {17,35,31,35};
+static const uint8_t glyph_57_5[] = {20,17,28,17};
+static const WidgetGlyphStroke glyph_57[] = {{glyph_57_0,9},{glyph_57_1,2},{glyph_57_2,2},{glyph_57_3,2},{glyph_57_4,2},{glyph_57_5,2}};
+static const uint8_t glyph_58_0[] = {10,16,16,10,32,10,38,16,38,32,32,38,16,38,10,32,10,16};
+static const uint8_t glyph_58_1[] = {24,18,30,24,24,30,18,24,24,18};
+static const uint8_t glyph_58_2[] = {24,4,24,10};
+static const uint8_t glyph_58_3[] = {24,38,24,44};
+static const uint8_t glyph_58_4[] = {4,24,10,24};
+static const uint8_t glyph_58_5[] = {38,24,44,24};
+static const WidgetGlyphStroke glyph_58[] = {{glyph_58_0,9},{glyph_58_1,5},{glyph_58_2,2},{glyph_58_3,2},{glyph_58_4,2},{glyph_58_5,2}};
+static const uint8_t glyph_59_0[] = {6,13,12,7,36,7,42,13,42,35,36,41,12,41,6,35,6,13};
+static const uint8_t glyph_59_1[] = {24,15,31,18,34,24,31,30,24,33,17,30,14,24,17,18,24,15};
+static const WidgetGlyphStroke glyph_59[] = {{glyph_59_0,9},{glyph_59_1,9}};
+static const uint8_t glyph_60_0[] = {10,10,38,10,42,16,42,38,36,43,12,43,6,38,6,16,10,10};
+static const uint8_t glyph_60_1[] = {16,4,16,10};
+static const uint8_t glyph_60_2[] = {24,4,24,10};
+static const uint8_t glyph_60_3[] = {32,4,32,10};
+static const uint8_t glyph_60_4[] = {14,31,18,26,24,31,30,26,34,31};
+static const uint8_t glyph_60_5[] = {20,37,28,37};
+static const WidgetGlyphStroke glyph_60[] = {{glyph_60_0,9},{glyph_60_1,2},{glyph_60_2,2},{glyph_60_3,2},{glyph_60_4,5},{glyph_60_5,2}};
+static const uint8_t glyph_61_0[] = {10,40,10,8,30,8,34,12,34,36,30,40,10,40};
+static const uint8_t glyph_61_1[] = {15,16,29,16,29,22,15,22,15,16};
+static const uint8_t glyph_61_2[] = {18,31,26,31};
+static const uint8_t glyph_61_3[] = {38,15,41,19,41,29,38,33};
+static const uint8_t glyph_61_4[] = {42,11,46,17,46,31,42,37};
+static const WidgetGlyphStroke glyph_61[] = {{glyph_61_0,7},{glyph_61_1,5},{glyph_61_2,2},{glyph_61_3,4},{glyph_61_4,4}};
+static const uint8_t glyph_62_0[] = {7,9,24,9,24,39,7,39,7,9};
+static const uint8_t glyph_62_1[] = {31,15,41,15,41,33,31,33,31,15};
+static const uint8_t glyph_62_2[] = {13,16,18,16};
+static const uint8_t glyph_62_3[] = {13,32,18,32};
+static const uint8_t glyph_62_4[] = {26,24,29,24};
+static const WidgetGlyphStroke glyph_62[] = {{glyph_62_0,5},{glyph_62_1,5},{glyph_62_2,2},{glyph_62_3,2},{glyph_62_4,2}};
+static const uint8_t glyph_63_0[] = {5,13,12,7,36,7,43,13,43,20,36,26,12,26,5,20,5,13};
+static const uint8_t glyph_63_1[] = {5,20,43,20};
+static const uint8_t glyph_63_2[] = {20,14,28,14};
+static const uint8_t glyph_63_3[] = {12,42,12,36,16,31};
+static const uint8_t glyph_63_4[] = {23,44,23,38,27,31};
+static const uint8_t glyph_63_5[] = {34,42,34,36,38,31};
+static const WidgetGlyphStroke glyph_63[] = {{glyph_63_0,9},{glyph_63_1,2},{glyph_63_2,2},{glyph_63_3,3},{glyph_63_4,3},{glyph_63_5,3}};
+static const uint8_t glyph_64_0[] = {24,12,36,24,24,36,12,24,24,12};
+static const uint8_t glyph_64_1[] = {8,17,5,21,5,27,8,31};
+static const uint8_t glyph_64_2[] = {40,17,43,21,43,27,40,31};
+static const uint8_t glyph_64_3[] = {12,10,8,11,4,14};
+static const uint8_t glyph_64_4[] = {36,10,40,11,44,14};
+static const uint8_t glyph_64_5[] = {12,38,8,37,4,34};
+static const uint8_t glyph_64_6[] = {36,38,40,37,44,34};
+static const WidgetGlyphStroke glyph_64[] = {{glyph_64_0,5},{glyph_64_1,4},{glyph_64_2,4},{glyph_64_3,3},{glyph_64_4,3},{glyph_64_5,3},{glyph_64_6,3}};
+static const uint8_t glyph_65_0[] = {24,4,13,20,12,25,16,31,24,34,32,31,36,25,35,20,24,4};
+static const uint8_t glyph_65_1[] = {6,40,12,37,18,40,24,43,30,40,36,37,42,40};
+static const uint8_t glyph_65_2[] = {19,24,21,27,25,28};
+static const WidgetGlyphStroke glyph_65[] = {{glyph_65_0,9},{glyph_65_1,7},{glyph_65_2,3}};
+static const uint8_t glyph_66_0[] = {7,14,14,7,34,7,41,14,41,34,34,41,14,41,7,34,7,14};
+static const uint8_t glyph_66_1[] = {12,23,16,16,24,13,32,16,36,23};
+static const uint8_t glyph_66_2[] = {24,23,31,17};
+static const uint8_t glyph_66_3[] = {14,29,34,29,34,35,14,35,14,29};
+static const uint8_t glyph_66_4[] = {21,29,21,35};
+static const uint8_t glyph_66_5[] = {27,29,27,35};
+static const WidgetGlyphStroke glyph_66[] = {{glyph_66_0,9},{glyph_66_1,5},{glyph_66_2,2},{glyph_66_3,5},{glyph_66_4,2},{glyph_66_5,2}};
+static const uint8_t glyph_67_0[] = {7,14,14,7,34,7,41,14,41,34,34,41,14,41,7,34,7,14};
+static const uint8_t glyph_67_1[] = {13,29,35,29,35,35,13,35,13,29};
+static const uint8_t glyph_67_2[] = {24,11,24,25};
+static const uint8_t glyph_67_3[] = {18,15,30,21};
+static const uint8_t glyph_67_4[] = {18,21,30,15};
+static const WidgetGlyphStroke glyph_67[] = {{glyph_67_0,9},{glyph_67_1,5},{glyph_67_2,2},{glyph_67_3,2},{glyph_67_4,2}};
+static const uint8_t glyph_68_0[] = {7,14,14,7,34,7,41,14,41,34,34,41,14,41,7,34,7,14};
+static const uint8_t glyph_68_1[] = {13,29,35,29,35,35,13,35,13,29};
+static const uint8_t glyph_68_2[] = {26,10,18,19,23,19,21,26,30,16,25,16,26,10};
+static const WidgetGlyphStroke glyph_68[] = {{glyph_68_0,9},{glyph_68_1,5},{glyph_68_2,7}};
+static const uint8_t glyph_69_0[] = {7,14,14,7,34,7,41,14,41,34,34,41,14,41,7,34,7,14};
+static const uint8_t glyph_69_1[] = {13,29,35,29,35,35,13,35,13,29};
+static const uint8_t glyph_69_2[] = {25,10,26,16,30,18,29,23,24,26,19,23,18,19,22,15,22,19,25,15,25,10};
+static const WidgetGlyphStroke glyph_69[] = {{glyph_69_0,9},{glyph_69_1,5},{glyph_69_2,11}};
+static const uint8_t glyph_70_0[] = {7,14,14,7,34,7,41,14,41,34,34,41,14,41,7,34,7,14};
+static const uint8_t glyph_70_1[] = {13,29,35,29,35,35,13,35,13,29};
+static const uint8_t glyph_70_2[] = {17,24,17,18,20,13};
+static const uint8_t glyph_70_3[] = {23,24,23,18,26,11};
+static const uint8_t glyph_70_4[] = {29,24,29,18,32,13};
+static const WidgetGlyphStroke glyph_70[] = {{glyph_70_0,9},{glyph_70_1,5},{glyph_70_2,3},{glyph_70_3,3},{glyph_70_4,3}};
+static const uint8_t glyph_71_0[] = {7,14,14,7,34,7,41,14,41,34,34,41,14,41,7,34,7,14};
+static const uint8_t glyph_71_1[] = {13,29,35,29,35,35,13,35,13,29};
+static const uint8_t glyph_71_2[] = {22,12,17,18,17,22,22,26,27,22,27,18,22,12};
+static const uint8_t glyph_71_3[] = {31,23,31,18,34,13};
+static const WidgetGlyphStroke glyph_71[] = {{glyph_71_0,9},{glyph_71_1,5},{glyph_71_2,7},{glyph_71_3,3}};
+static const uint8_t glyph_72_0[] = {9,6,39,6,39,42,9,42,9,6};
+static const uint8_t glyph_72_1[] = {15,12,33,12,33,36,15,36,15,12};
+static const uint8_t glyph_72_2[] = {15,25,33,25};
+static const uint8_t glyph_72_3[] = {24,16,24,21};
+static const WidgetGlyphStroke glyph_72[] = {{glyph_72_0,5},{glyph_72_1,5},{glyph_72_2,2},{glyph_72_3,2}};
+static const uint8_t glyph_73_0[] = {8,10,40,10,40,38,8,38,8,10};
+static const uint8_t glyph_73_1[] = {16,4,16,10};
+static const uint8_t glyph_73_2[] = {32,4,32,10};
+static const uint8_t glyph_73_3[] = {16,38,16,44};
+static const uint8_t glyph_73_4[] = {32,38,32,44};
+static const uint8_t glyph_73_5[] = {14,29,19,29,29,19};
+static const uint8_t glyph_73_6[] = {29,29,34,29};
+static const WidgetGlyphStroke glyph_73[] = {{glyph_73_0,5},{glyph_73_1,2},{glyph_73_2,2},{glyph_73_3,2},{glyph_73_4,2},{glyph_73_5,3},{glyph_73_6,2}};
+static const uint8_t glyph_74_0[] = {44,24,42,32,38,38,32,42,24,44,16,42,10,38,6,32,4,24,6,16,10,10,16,6,24,4,32,6,38,10,42,16,44,24};
+static const uint8_t glyph_74_1[] = {17,13,31,13,34,18,31,23,17,23,14,18,17,13};
+static const uint8_t glyph_74_2[] = {17,33,31,33};
+static const uint8_t glyph_74_3[] = {7,31,14,36,24,38,34,36,41,31};
+static const WidgetGlyphStroke glyph_74[] = {{glyph_74_0,17},{glyph_74_1,7},{glyph_74_2,2},{glyph_74_3,5}};
+static const uint8_t glyph_75_0[] = {6,8,42,8,42,40,6,40,6,8};
+static const uint8_t glyph_75_1[] = {12,15,36,15};
+static const uint8_t glyph_75_2[] = {12,21,36,21};
+static const uint8_t glyph_75_3[] = {12,27,36,27};
+static const uint8_t glyph_75_4[] = {12,33,36,33};
+static const WidgetGlyphStroke glyph_75[] = {{glyph_75_0,5},{glyph_75_1,2},{glyph_75_2,2},{glyph_75_3,2},{glyph_75_4,2}};
+static const uint8_t glyph_76_0[] = {8,5,40,5,40,43,8,43,8,5};
+static const uint8_t glyph_76_1[] = {8,15,40,15};
+static const uint8_t glyph_76_2[] = {14,10,21,10};
+static const uint8_t glyph_76_3[] = {31,10,35,10};
+static const uint8_t glyph_76_4[] = {24,19,30,21,34,27,33,33,29,37,23,38,17,35,14,30,15,24,19,20,24,19};
+static const uint8_t glyph_76_5[] = {15,29,21,27,27,30,33,28};
+static const WidgetGlyphStroke glyph_76[] = {{glyph_76_0,5},{glyph_76_1,2},{glyph_76_2,2},{glyph_76_3,2},{glyph_76_4,11},{glyph_76_5,4}};
+static const uint8_t glyph_77_0[] = {4,12,16,12,22,18,44,18,44,42,4,42,4,12};
+static const WidgetGlyphStroke glyph_77[] = {{glyph_77_0,7}};
 static const WidgetGlyph widgetGlyphs[] = {
 {"i-home",glyph_0,2,6,6,42,42},
 {"i-room",glyph_1,3,8,8,40,40},
@@ -221,6 +442,43 @@ static const WidgetGlyph widgetGlyphs[] = {
 {"i-scene",glyph_37,1,8,2,42,46},
 {"i-clock",glyph_38,2,4,4,44,44},
 {"i-gear",glyph_39,2,2,4,46,44},
-{"i-folder",glyph_40,1,4,12,44,42}
+{"i-coffee-maker",glyph_40,5,8,8,42,42},
+{"i-air-fryer",glyph_41,5,6,6,42,44},
+{"i-kettle",glyph_42,5,4,6,44,42},
+{"i-multicooker",glyph_43,6,4,7,44,40},
+{"i-dishwasher",glyph_44,5,8,5,40,43},
+{"i-humidifier",glyph_45,6,8,4,40,42},
+{"i-iron",glyph_46,4,5,12,45,38},
+{"i-light-dimmer",glyph_47,7,4,4,44,40},
+{"i-garland",glyph_48,4,4,11,44,40},
+{"i-sconce",glyph_49,6,8,9,40,40},
+{"i-light-strip",glyph_50,8,7,11,41,37},
+{"i-floor-lamp",glyph_51,4,11,6,37,42},
+{"i-receiver",glyph_52,5,5,11,43,37},
+{"i-tv-box",glyph_53,4,7,7,41,35},
+{"i-valve",glyph_54,5,4,6,44,37},
+{"i-pet-fountain",glyph_55,3,6,5,42,42},
+{"i-pet-feeder",glyph_56,4,8,9,43,43},
+{"i-purifier",glyph_57,6,11,4,37,45},
+{"i-sensor",glyph_58,6,4,4,44,44},
+{"i-button",glyph_59,2,6,7,42,41},
+{"i-gas-sensor",glyph_60,6,6,4,42,43},
+{"i-motion-sensor",glyph_61,5,10,8,46,40},
+{"i-contact-sensor",glyph_62,5,7,9,41,39},
+{"i-smoke-sensor",glyph_63,6,5,7,43,44},
+{"i-vibration-sensor",glyph_64,7,4,10,44,38},
+{"i-leak-sensor",glyph_65,3,6,4,42,43},
+{"i-meter",glyph_66,6,7,7,41,41},
+{"i-cold-meter",glyph_67,5,7,7,41,41},
+{"i-electric-meter",glyph_68,3,7,7,41,41},
+{"i-gas-meter",glyph_69,3,7,7,41,41},
+{"i-heat-meter",glyph_70,5,7,7,41,41},
+{"i-hot-meter",glyph_71,4,7,7,41,41},
+{"i-wall-switch",glyph_72,4,9,6,39,42},
+{"i-relay",glyph_73,7,8,4,40,44},
+{"i-robot-vacuum",glyph_74,4,4,4,44,44},
+{"i-ventilation",glyph_75,5,6,8,42,40},
+{"i-washer",glyph_76,6,8,5,40,43},
+{"i-folder",glyph_77,1,4,12,44,42}
 };
 static inline const WidgetGlyph *widgetGlyphFind(const char *id) { for (const auto &glyph : widgetGlyphs) if (!strcmp(glyph.id,id)) return &glyph; return nullptr; }
