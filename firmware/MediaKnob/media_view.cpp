@@ -129,6 +129,13 @@ void mediaViewBegin(lv_obj_t *parent)
   }
 }
 lv_obj_t *mediaViewContent(bool old) { return old ? outgoing : content; }
+bool mediaViewOpeningArc(int &value,lv_color_t &color)
+{
+  if(!currentArc||lv_obj_has_flag(currentArc,LV_OBJ_FLAG_HIDDEN))return false;
+  value=lv_arc_get_value(currentArc);
+  color=lv_obj_get_style_arc_color(currentArc,LV_PART_INDICATOR);
+  return true;
+}
 void mediaViewAttachArc(lv_obj_t *arc)
 {
   currentArc = arc; oldArc = lv_arc_create(outgoing);
@@ -140,13 +147,17 @@ void mediaViewAttachArc(lv_obj_t *arc)
   lv_obj_set_style_arc_color(oldArc, lv_color_hex(0x27272A), LV_PART_MAIN);
   lv_obj_set_style_arc_color(oldArc, lv_color_hex(0x3B82F6), LV_PART_INDICATOR);
 }
+static uint32_t activeVolumeColor=0x3B82F6, mutedVolumeColor=0xE87987;
+void mediaViewColors(uint32_t active,uint32_t muted){activeVolumeColor=active;mutedVolumeColor=muted;}
 void mediaViewVolume(const char *id, int value, bool muted)
 {
+  widgetMediaMuted(muted);
   strlcpy(volumeId, id, sizeof(volumeId)); pendingVolume = max(0, value); pendingMuted = muted;
   if (!strcmp(displayed, volumeId) && currentArc)
   {
     if (lv_arc_get_value(currentArc) != pendingVolume) { lv_arc_set_value(currentArc, pendingVolume); snapshotDirty = true; }
-    const auto color = lv_color_hex(muted ? 0x1D4ED8 : 0x3B82F6);
+    const auto *card=widgetMediaCard();
+    const auto color = lv_color_hex(muted ? (card && card->customOffColor ? card->offColor : mutedVolumeColor) : (card && card->customColor ? card->color : activeVolumeColor));
     if (lv_color_to32(lv_obj_get_style_arc_color(currentArc, LV_PART_INDICATOR)) != lv_color_to32(color)) {
       lv_obj_set_style_arc_color(currentArc, color, LV_PART_INDICATOR); snapshotDirty = true;
     }
@@ -191,12 +202,48 @@ void mediaViewCommit(const char *id)
   // after commit, and the snapshot must contain that complete state.
   transitionPending = true; active = true;
 }
+// The master source can use the configured card artwork. App sources keep their Windows icon.
+static void refreshMasterArt()
+{
+  static lv_obj_t *badge;
+  static lv_point_t points[8][20];
+  static const WidgetGlyph *last;
+  static uint32_t lastGeneration, lastTint;
+  const auto *card=widgetMediaCard();
+  const bool custom=card && (card->customArt.glyph.count || !strncmp(card->icon,"i-",2) ||
+    (pendingMuted && (card->offIcon[0] || card->offArt.glyph.count)));
+  const auto *glyph=custom && !strcmp(displayed,"master") ? widgetCardGlyph(*card) : nullptr;
+  const uint32_t tint=pendingMuted ? (card->customOffColor ? card->offColor : mutedVolumeColor) : (card->customColor ? card->color : activeVolumeColor);
+  if(glyph==last && (!glyph || (lastGeneration==widgetOverviewGeneration() && lastTint==tint)))return;
+  last=glyph;lastGeneration=widgetOverviewGeneration();lastTint=tint;snapshotDirty=true;
+  if(!glyph){if(badge)lv_obj_add_flag(badge,LV_OBJ_FLAG_HIDDEN);return;}
+  if(!badge){
+    badge=lv_obj_create(content);lv_obj_remove_style_all(badge);
+    lv_obj_set_pos(badge,92,48);lv_obj_set_size(badge,176,176);
+    lv_obj_clear_flag(badge,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_bg_opa(badge,LV_OPA_COVER,0);
+  }
+  // Opaque square covers the complete underlying Windows sprite.
+  lv_obj_set_style_bg_color(badge,lv_color_hex(0x09090B),0);
+  lv_obj_clean(badge);lv_obj_clear_flag(badge,LV_OBJ_FLAG_HIDDEN);
+  for(int i=0;i<glyph->count;i++){
+    const auto &stroke=glyph->strokes[i];
+    for(int j=0;j<stroke.count;j++){
+      points[i][j]={(lv_coord_t)(88+3*stroke.points[2*j]-3*(glyph->minX+glyph->maxX)/2),
+                    (lv_coord_t)(88+3*stroke.points[2*j+1]-3*(glyph->minY+glyph->maxY)/2)};
+    }
+    auto *line=lv_line_create(badge);lv_line_set_points(line,points[i],stroke.count);
+    lv_obj_set_style_line_width(line,8,0);lv_obj_set_style_line_color(line,lv_color_hex(tint),0);
+    lv_obj_set_style_line_rounded(line,true,0);lv_obj_clear_flag(line,LV_OBJ_FLAG_CLICKABLE);
+  }
+}
 void mediaViewLoop()
 {
   if (!widgetMediaActive() || powerDisplaySleeping() || networkOtaActive()) {
     if (active) finish();
     return;
   }
+  refreshMasterArt();
   if (!ensureCurrentSnapshot()) return;
   if (!transitionPending) return;
   transitionPending = false; animationCount++;

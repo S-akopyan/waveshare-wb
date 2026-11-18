@@ -2,12 +2,13 @@
 #include <WiFi.h>
 #include <PubSubClient.h>
 #include <freertos/queue.h>
+#include <esp_heap_caps.h>
 #include <math.h>
 #include <errno.h>
 
 // This worker exclusively owns DNS, TCP and MQTT. Never call LVGL here.
 struct Configuration { WidgetProfile profile; uint32_t generation; };
-struct Command { uint32_t generation; int index; double value; };
+struct Command { uint32_t generation; int index; double value; WidgetMqttAction action; };
 static QueueHandle_t configurations, commands, events;
 static Configuration *active;
 static WiFiClient socketClient;
@@ -17,6 +18,25 @@ static void topic(char *buffer, size_t size, const WidgetCard &card, bool comman
 { snprintf(buffer, size, "/devices/%s/controls/%s%s", card.device, card.control, command ? "/on" : ""); }
 static bool bound(const WidgetCard &card)
 { return card.kind != WidgetKind::Group && card.kind != WidgetKind::Media && card.device[0] && card.control[0]; }
+static const char *stateTopic(const WidgetCard &card, char (&buffer)[224])
+{
+  if (card.mqtt.custom) return card.mqtt.switchOnly ? "" : card.mqtt.rangeState;
+  if (!bound(card)) return "";
+  topic(buffer, sizeof(buffer), card);
+  return buffer;
+}
+static bool subscribeOnce(int index, const char *path)
+{
+  if (!*path) return true;
+  for (int i = 0; i < index; i++)
+  {
+    const auto &card = active->profile.cards[i];
+    char buffer[224];
+    if (!strcmp(path, stateTopic(card, buffer)) ||
+        (card.mqtt.tap == WidgetTapMode::Toggle && !card.mqtt.commandState && !strcmp(path, card.mqtt.tapState))) return true;
+  }
+  return client.subscribe(path);
+}
 static void connectionEvent(bool connected)
 {
   // Disconnect must never be lost behind a burst of retained values.
@@ -27,21 +47,28 @@ static void connectionEvent(bool connected)
 }
 static void received(char *incomingTopic, byte *payload, unsigned int length)
 {
-  if (!active || length == 0 || length > 64) return;
-  char text[65]; memcpy(text, payload, length); text[length] = 0;
+  if (!active || length > 256) return;
+  char text[257]; memcpy(text, payload, length); text[length] = 0;
   if (memchr(text, 0, length)) return;
   char *end; errno = 0;
   double value = strtod(text, &end);
   while (*end == ' ' || *end == '\r' || *end == '\n' || *end == '\t') end++;
-  if (end == text || *end || errno || !isfinite(value)) return;
+  const bool numeric = end != text && !*end && !errno && isfinite(value);
   for (int i = 0; i < active->profile.count; i++)
   {
     const auto &card = active->profile.cards[i];
-    if (!bound(card)) continue;
-    char stateTopic[224]; topic(stateTopic, sizeof(stateTopic), card);
-    if (strcmp(stateTopic, incomingTopic)) continue;
-    WidgetMqttEvent event = { active->generation, i, true, value };
-    xQueueSend(events, &event, 0);
+    char buffer[224];
+    if ((numeric || card.mqtt.custom) && !strcmp(stateTopic(card, buffer), incomingTopic))
+    {
+      WidgetMqttEvent event = { active->generation, i, numeric, numeric ? value : 0 };
+      xQueueSend(events, &event, 0);
+    }
+    if (card.mqtt.tap == WidgetTapMode::Toggle && !card.mqtt.commandState && !strcmp(card.mqtt.tapState, incomingTopic))
+    {
+      const bool on = !strcmp(text, card.mqtt.onState), off = !strcmp(text, card.mqtt.offState);
+      WidgetMqttEvent event = { active->generation, i, on || off, on ? 1.0 : 0.0, true };
+      xQueueSend(events, &event, 0);
+    }
   }
 }
 static void mqttWorker(void *)
@@ -79,10 +106,12 @@ static void mqttWorker(void *)
         for (int i = 0; i < active->profile.count; i++)
         {
           const auto &card = active->profile.cards[i];
-          if (!bound(card)) continue;
-          char stateTopic[224]; topic(stateTopic, sizeof(stateTopic), card);
-          if (!client.subscribe(stateTopic)) { client.disconnect(); connectionEvent(false); break; }
-          if (card.kind == WidgetKind::Scenario)
+          char buffer[224];
+          const char *range = stateTopic(card, buffer), *toggle = card.mqtt.tapState;
+          if (!subscribeOnce(i, range) ||
+              (card.mqtt.tap == WidgetTapMode::Toggle && !card.mqtt.commandState && strcmp(range, toggle) && !subscribeOnce(i, toggle)))
+          { client.disconnect(); connectionEvent(false); break; }
+          if (!card.mqtt.custom && bound(card) && card.kind == WidgetKind::Scenario)
           { WidgetMqttEvent event = {active->generation, i, true, 0}; xQueueSend(events, &event, 0); }
         }
       }
@@ -94,10 +123,28 @@ static void mqttWorker(void *)
       if (!active || command.generation != active->generation || !client.connected() ||
           command.index < 0 || command.index >= active->profile.count) continue;
       const auto &card = active->profile.cards[command.index];
-      if (!bound(card) || !isfinite(command.value)) continue;
-      char commandTopic[228], value[40]; topic(commandTopic, sizeof(commandTopic), card, true);
-      snprintf(value, sizeof(value), "%.10g", command.value);
-      if (!client.publish(commandTopic, value, false)) { client.disconnect(); connectionEvent(false); }
+      const auto &mqtt = card.mqtt;
+      char legacyTopic[228], number[40];
+      const char *target = nullptr, *value = nullptr;
+      if (command.action == WidgetMqttAction::Number && isfinite(command.value))
+      {
+        if (mqtt.custom) target = mqtt.switchOnly ? nullptr : mqtt.rangeCommand;
+        else if (bound(card)) { topic(legacyTopic, sizeof(legacyTopic), card, true); target = legacyTopic; }
+        snprintf(number, sizeof(number), "%.12g", command.value);
+        value = number;
+      }
+      else if (mqtt.custom && command.action == WidgetMqttAction::On && (mqtt.tap == WidgetTapMode::Toggle || mqtt.tap == WidgetTapMode::Action))
+      { target = mqtt.onTopic; value = mqtt.onPayload; }
+      else if (mqtt.custom && command.action == WidgetMqttAction::Off && mqtt.tap == WidgetTapMode::Toggle)
+      { target = mqtt.offTopic[0] ? mqtt.offTopic : mqtt.onTopic; value = mqtt.offPayload; }
+      else if (mqtt.custom && command.action == WidgetMqttAction::Hold)
+      { target = mqtt.holdTopic; value = mqtt.holdPayload; }
+      if (!target || !*target || !value)continue;
+      if (!client.publish(target,value,false)){client.disconnect(); connectionEvent(false);}
+      else if(mqtt.commandState && (command.action==WidgetMqttAction::On || command.action==WidgetMqttAction::Off)){
+        WidgetMqttEvent event={active->generation,command.index,true,command.action==WidgetMqttAction::On ? 1.0 : 0.0,true};
+        xQueueSend(events,&event,0);
+      }
     }
     vTaskDelay(pdMS_TO_TICKS(15));
   }
@@ -106,13 +153,13 @@ void widgetMqttBegin()
 {
   configurations = xQueueCreate(1, sizeof(Configuration *));
   commands = xQueueCreate(16, sizeof(Command));
-  events = xQueueCreate(64, sizeof(WidgetMqttEvent));
+  events = xQueueCreate(192, sizeof(WidgetMqttEvent));
   if (!configurations || !commands || !events) abort();
   if (xTaskCreate(mqttWorker, "widget-mqtt", 6144, nullptr, 1, nullptr) != pdPASS) abort();
 }
 void widgetMqttConfigure(const WidgetProfile &profile, uint32_t generation)
 {
-  auto *next = (Configuration *)malloc(sizeof(Configuration));
+  auto *next = (Configuration *)heap_caps_malloc(sizeof(Configuration), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!next) return;
   next->profile = profile; next->generation = generation;
   Configuration *pending;
@@ -120,7 +167,7 @@ void widgetMqttConfigure(const WidgetProfile &profile, uint32_t generation)
   { memset(pending->profile.password, 0, sizeof(pending->profile.password)); free(pending); }
   if (xQueueSend(configurations, &next, 0) != pdTRUE) { memset(next, 0, sizeof(*next)); free(next); }
 }
-bool widgetMqttCommand(int index, double value, uint32_t generation)
-{ Command command = { generation, index, value }; return xQueueSend(commands, &command, 0) == pdTRUE; }
+bool widgetMqttCommand(int index, double value, uint32_t generation, WidgetMqttAction action)
+{ Command command = { generation, index, value, action }; return xQueueSend(commands, &command, 0) == pdTRUE; }
 bool widgetMqttPoll(WidgetMqttEvent &event)
 { return xQueueReceive(events, &event, 0) == pdTRUE; }

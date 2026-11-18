@@ -1,0 +1,1278 @@
+{
+  "status": "ok",
+  "devices": [
+    {
+      "id": "device-type-camera-1", "type": "devices.types.camera",
+      "capabilities": [
+        {"type": "devices.capabilities.video_stream", "retrievable": false, "reportable": false, "parameters": {"protocols": ["hls"]}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-camera-2", "type": "devices.types.camera",
+      "capabilities": [
+        {"type": "devices.capabilities.video_stream", "retrievable": false, "reportable": false, "parameters": {"protocols": ["hls"]}}
+      ],
+      "properties": [
+        {"type": "devices.properties.event", "retrievable": true, "reportable": true, "parameters": {"instance": "motion", "events": [{"value": "detected"}, {"value": "not_detected"}]}}
+      ]
+    },
+    {
+      "id": "device-type-cooking-1", "type": "devices.types.cooking",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "temperature", "random_access": true, "range": {"max": 18, "min": 4, "precision": 0.5}, "unit": "unit.temperature.celsius"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "temperature", "unit": "unit.temperature.celsius"}}
+      ]
+    },
+    {
+      "id": "device-type-cooking-coffee-maker-1", "type": "devices.types.cooking.coffee_maker",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "water_level", "unit": "unit.percent"}}
+      ]
+    },
+    {
+      "id": "device-type-cooking-coffee-maker-2", "type": "devices.types.cooking.coffee_maker",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "coffee_mode", "modes": [{"value": "americano"}, {"value": "cappuccino"}, {"value": "double_espresso"}, {"value": "espresso"}, {"value": "latte"}]}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-cooking-grill-aero-1", "type": "devices.types.cooking.grill.aero",
+      "capabilities": [],
+      "properties": []
+    },
+    {
+      "id": "device-type-cooking-kettle-1", "type": "devices.types.cooking.kettle",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "temperature", "random_access": true, "range": {"max": 100, "min": 40, "precision": 10}, "unit": "unit.temperature.celsius"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-cooking-kettle-2", "type": "devices.types.cooking.kettle",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "temperature", "random_access": true, "range": {"max": 100, "min": 40, "precision": 10}, "unit": "unit.temperature.celsius"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"color_model": "hsv"}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "backlight"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-cooking-kettle-3", "type": "devices.types.cooking.kettle",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "temperature", "random_access": true, "range": {"max": 100, "min": 40, "precision": 10}, "unit": "unit.temperature.celsius"}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "keep_warm"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-cooking-kettle-4", "type": "devices.types.cooking.kettle",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "tea_mode", "modes": [{"value": "black_tea"}, {"value": "green_tea"}, {"value": "puerh_tea"}]}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-cooking-kettle-5", "type": "devices.types.cooking.kettle",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "temperature", "random_access": true, "range": {"max": 100, "min": 40, "precision": 10}, "unit": "unit.temperature.celsius"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "temperature", "unit": "unit.temperature.celsius"}},
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "water_level", "unit": "unit.percent"}}
+      ]
+    },
+    {
+      "id": "device-type-cooking-multicooker-1", "type": "devices.types.cooking.multicooker",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "program", "modes": [{"value": "boiling"}, {"value": "frying"}, {"value": "bread"}, {"value": "stewing"}]}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "controls_locked"}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "keep_warm"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-cooking-multicooker-2", "type": "devices.types.cooking.multicooker",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "temperature", "random_access": true, "range": {"max": 250, "min": 160, "precision": 10}, "unit": "unit.temperature.celsius"}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "controls_locked"}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "keep_warm"}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "pause"}},
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "program", "modes": [{"value": "one"}, {"value": "two"}, {"value": "three"}, {"value": "four"}, {"value": "five"}]}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-dishwasher-1", "type": "devices.types.dishwasher",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "controls_locked"}},
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "dishwashing", "modes": [{"value": "auto"}, {"value": "eco"}, {"value": "intensive"}, {"value": "express"}, {"value": "glass"}]}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-humidifier-1", "type": "devices.types.humidifier",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "fan_speed", "modes": [{"value": "high"}, {"value": "medium"}, {"value": "low"}, {"value": "auto"}]}},
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "humidity", "random_access": true, "range": {"max": 100, "min": 10, "precision": 10}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "ionization"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-humidifier-2", "type": "devices.types.humidifier",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "water_level", "unit": "unit.percent"}},
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "temperature", "unit": "unit.temperature.celsius"}},
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "humidity", "unit": "unit.percent"}}
+      ]
+    },
+    {
+      "id": "device-type-iron-1", "type": "devices.types.iron",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "program", "modes": [{"value": "turbo"}, {"value": "eco"}, {"value": "steam"}, {"value": "auto"}]}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-1", "type": "devices.types.light",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"color_model": "hsv", "temperature_k": {"max": 6500, "min": 2700}}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-2", "type": "devices.types.light",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"color_model": "hsv", "temperature_k": {"max": 5600, "min": 5600}}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-3", "type": "devices.types.light",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"temperature_k": {"max": 6500, "min": 2700}}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-4", "type": "devices.types.light",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"temperature_k": {"max": 5600, "min": 5600}}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-5", "type": "devices.types.light",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"color_model": "hsv", "temperature_k": {"max": 6500, "min": 2700}, "color_scene": {"scenes": [{"id": "party"}, {"id": "alarm"}, {"id": "fantasy"}, {"id": "reading"}]}}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-ceiling-1", "type": "devices.types.light.ceiling",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"color_model": "hsv", "temperature_k": {"max": 6500, "min": 2700}}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-ceiling-2", "type": "devices.types.light.ceiling",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"temperature_k": {"max": 6500, "min": 2700}}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-ceiling-3", "type": "devices.types.light.ceiling",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"color_model": "hsv", "temperature_k": {"max": 5600, "min": 5600}}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "backlight"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-dimmable-1", "type": "devices.types.light.dimmable",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-garland-1", "type": "devices.types.light.garland",
+      "capabilities": [
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"color_model": "hsv", "color_scene": {"scenes": [{"id": "garland"}, {"id": "party"}, {"id": "candle"}, {"id": "romance"}, {"id": "ocean"}]}}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-garland-2", "type": "devices.types.light.garland",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"color_model": "hsv", "color_scene": {"scenes": [{"id": "garland"}, {"id": "party"}, {"id": "candle"}, {"id": "night"}]}}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-lamp-1", "type": "devices.types.light.lamp",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"color_model": "hsv", "temperature_k": {"max": 6500, "min": 2700}}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-lamp-2", "type": "devices.types.light.lamp",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"temperature_k": {"max": 6500, "min": 2700}}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-lamp-3", "type": "devices.types.light.lamp",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"color_model": "hsv", "temperature_k": {"max": 5600, "min": 5600}}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "backlight"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-sconce-1", "type": "devices.types.light.sconce",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"color_model": "hsv", "temperature_k": {"max": 6500, "min": 2700}}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-sconce-2", "type": "devices.types.light.sconce",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"temperature_k": {"max": 6500, "min": 2700}}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-strip-1", "type": "devices.types.light.strip",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"color_model": "hsv", "temperature_k": {"max": 6500, "min": 2700}}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-strip-2", "type": "devices.types.light.strip",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"temperature_k": {"max": 6500, "min": 2700}}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-torchere-1", "type": "devices.types.light.torchere",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"color_model": "hsv", "temperature_k": {"max": 6500, "min": 2700}}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-light-torchere-2", "type": "devices.types.light.torchere",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "brightness", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"temperature_k": {"max": 6500, "min": 2700}}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-media-1", "type": "devices.types.media_device",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": false},
+        {"type": "devices.capabilities.toggle", "retrievable": false, "parameters": {"instance": "mute"}},
+        {"type": "devices.capabilities.range", "retrievable": false, "parameters": {"instance": "volume", "random_access": false}},
+        {"parameters": {"instance": "channel", "random_access": true}, "retrievable": false, "type": "devices.capabilities.range"}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-media-2", "type": "devices.types.media_device",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "mute"}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "pause"}},
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "input_source", "modes": [{"value": "one"}, {"value": "two"}, {"value": "three"}]}},
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "volume", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "channel", "random_access": true, "range": {"max": 999, "min": 1, "precision": 1}}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-media-receiver-1", "type": "devices.types.media_device.receiver",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": false},
+        {"type": "devices.capabilities.toggle", "retrievable": false, "parameters": {"instance": "mute"}},
+        {"type": "devices.capabilities.range", "retrievable": false, "parameters": {"instance": "volume", "random_access": false}},
+        {"parameters": {"instance": "channel", "random_access": true}, "retrievable": false, "type": "devices.capabilities.range"}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-media-receiver-2", "type": "devices.types.media_device.receiver",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "mute"}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "pause"}},
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "input_source", "modes": [{"value": "one"}, {"value": "two"}, {"value": "three"}]}},
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "volume", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "channel", "random_access": true, "range": {"max": 999, "min": 1, "precision": 1}}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-media-tv-1", "type": "devices.types.media_device.tv",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": false},
+        {"type": "devices.capabilities.toggle", "retrievable": false, "parameters": {"instance": "mute"}},
+        {"type": "devices.capabilities.range", "retrievable": false, "parameters": {"instance": "volume", "random_access": false}},
+        {"parameters": {"instance": "channel", "random_access": true}, "retrievable": false, "type": "devices.capabilities.range"}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-media-tv-2", "type": "devices.types.media_device.tv",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "mute"}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "pause"}},
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "input_source", "modes": [{"value": "one"}, {"value": "two"}, {"value": "three"}]}},
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "volume", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "channel", "random_access": true, "range": {"max": 999, "min": 1, "precision": 1}}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-media-tv-3", "type": "devices.types.media_device.tv",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "controls_locked"}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "backlight"}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "mute"}},
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "volume", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "channel", "random_access": true, "range": {"max": 999, "min": 1, "precision": 1}}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-media-tv-box-1", "type": "devices.types.media_device.tv_box",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": false},
+        {"type": "devices.capabilities.toggle", "retrievable": false, "parameters": {"instance": "mute"}},
+        {"type": "devices.capabilities.range", "retrievable": false, "parameters": {"instance": "volume", "random_access": false}},
+        {"parameters": {"instance": "channel", "random_access": true}, "retrievable": false, "type": "devices.capabilities.range"}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-media-tv-box-2", "type": "devices.types.media_device.tv_box",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "mute"}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "pause"}},
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "volume", "random_access": true, "range": {"max": 100, "min": 1, "precision": 1}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "channel", "random_access": true, "range": {"max": 999, "min": 1, "precision": 1}}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-openable-1", "type": "devices.types.openable",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-openable-2", "type": "devices.types.openable",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "work_speed", "modes": [{"value": "slow"}, {"value": "medium"}, {"value": "fast"}]}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-openable-3", "type": "devices.types.openable",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": false, "parameters": {"split": true}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-openable-curtain-1", "type": "devices.types.openable.curtain",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-openable-curtain-2", "type": "devices.types.openable.curtain",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "work_speed", "modes": [{"value": "slow"}, {"value": "medium"}, {"value": "fast"}]}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-openable-curtain-3", "type": "devices.types.openable.curtain",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "open", "random_access": true, "range": {"max": 100, "min": 0, "precision": 10}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-openable-curtain-4", "type": "devices.types.openable.curtain",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": false, "parameters": {"split": true}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-openable-door-lock-1", "type": "devices.types.openable.door_lock",
+      "capabilities": [],
+      "properties": []
+    },
+    {
+      "id": "device-type-openable-valve-1", "type": "devices.types.openable.valve",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-openable-valve-2", "type": "devices.types.openable.valve",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "open", "random_access": true, "range": {"max": 100, "min": 0, "precision": 10}, "unit": "unit.percent"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-other-1", "type": "devices.types.other",
+      "capabilities": [],
+      "properties": []
+    },
+    {
+      "id": "device-type-pet-drinking-fountain-1", "type": "devices.types.pet_drinking_fountain",
+      "capabilities": [
+        {"retrievable": true, "type": "devices.capabilities.on_off"},
+        {"retrievable": true, "type": "devices.capabilities.mode", "parameters": {"instance": "program", "modes": [{"value": "normal"}, {"value": "smart"}]}}
+      ],
+      "properties": [
+        {"type": "devices.properties.event", "retrievable": true, "reportable": true, "parameters": {"instance": "water_level", "events": [{"value": "empty"}, {"value": "normal"}]}}
+      ]
+    },
+    {
+      "id": "device-type-pet-feeder-1", "type": "devices.types.pet_feeder",
+      "capabilities": [
+        {"retrievable": false, "type": "devices.capabilities.on_off"}
+      ],
+      "properties": [
+        {"type": "devices.properties.event", "retrievable": true, "reportable": true, "parameters": {"instance": "food_level", "events": [{"value": "empty"}, {"value": "low"}, {"value": "normal"}]}}
+      ]
+    },
+    {
+      "id": "device-type-purifier-1", "type": "devices.types.purifier",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "fan_speed", "modes": [{"value": "high"}, {"value": "medium"}, {"value": "low"}, {"value": "auto"}]}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "ionization"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-purifier-2", "type": "devices.types.purifier",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "temperature", "unit": "unit.temperature.celsius"}}
+      ]
+    },
+    {
+      "id": "device-type-sensor-1", "type": "devices.types.sensor",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "temperature", "unit": "unit.temperature.celsius"}},
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "humidity", "unit": "unit.percent"}}
+      ]
+    },
+    {
+      "id": "device-type-sensor-2", "type": "devices.types.sensor",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "retrievable": true, "reportable": true, "parameters": {"instance": "open", "events": [{"value": "opened"}, {"value": "closed"}]}}
+      ]
+    },
+    {
+      "id": "device-type-sensor-3", "type": "devices.types.sensor",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "tvoc", "unit": "unit.density.mcg_m3"}},
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "pm1_density", "unit": "unit.density.mcg_m3"}},
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "pm2.5_density", "unit": "unit.density.mcg_m3"}},
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "pm10_density", "unit": "unit.density.mcg_m3"}},
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "co2_level", "unit": "unit.ppm"}}
+      ]
+    },
+    {
+      "id": "device-type-sensor-button-1", "type": "devices.types.sensor.button",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "retrievable": true, "reportable": true, "parameters": {"instance": "button", "events": [{"value": "click", "name": "одиночное нажатие"}, {"value": "double_click", "name": "двойное нажатие"}, {"value": "long_press", "name": "долгое нажатие"}]}, "state": {"instance": "button", "value": "click"}, "state_changed_at": "2022-10-18T15:53:54Z", "last_updated": "2022-10-18T15:53:54Z"}
+      ]
+    },
+    {
+      "id": "device-type-sensor-climate-1", "type": "devices.types.sensor.climate",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "reportable": true, "parameters": {"instance": "temperature", "unit": "unit.temperature.celsius"}, "state": {"instance": "temperature", "value": 27}, "last_updated": "2022-10-18T15:53:54Z"},
+        {"type": "devices.properties.float", "retrievable": true, "reportable": true, "parameters": {"instance": "humidity", "unit": "unit.percent"}, "state": {"instance": "humidity", "value": 50}, "last_updated": "2022-10-18T15:53:54Z"}
+      ]
+    },
+    {
+      "id": "device-type-sensor-gas-1", "type": "devices.types.sensor.gas",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "retrievable": true, "reportable": true, "parameters": {"instance": "gas", "events": [{"value": "detected", "name": "газ"}, {"value": "not_detected", "name": "нет газа"}]}, "state": {"instance": "gas", "value": "not_detected"}, "state_changed_at": "2022-10-18T15:53:54Z", "last_updated": "2022-10-18T15:53:54Z"}
+      ]
+    },
+    {
+      "id": "device-type-sensor-illumination-1", "type": "devices.types.sensor.illumination",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "reportable": true, "parameters": {"instance": "illumination", "unit": "unit.illumination.lux"}, "state": {"instance": "illumination", "value": 150}, "last_updated": "2022-10-18T15:53:54Z"}
+      ]
+    },
+    {
+      "id": "device-type-sensor-motion-1", "type": "devices.types.sensor.motion",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "retrievable": true, "reportable": true, "parameters": {"instance": "motion", "events": [{"value": "detected", "name": "движение"}, {"value": "not_detected", "name": "нет движения"}]}, "state": {"instance": "motion", "value": "detected"}, "state_changed_at": "2022-10-18T15:53:54Z", "last_updated": "2022-10-18T15:53:54Z"}
+      ]
+    },
+    {
+      "id": "device-type-sensor-open-1", "type": "devices.types.sensor.open",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "retrievable": true, "reportable": true, "parameters": {"instance": "open", "events": [{"value": "opened", "name": "открыто"}, {"value": "closed", "name": "закрыто"}]}, "state": {"instance": "open", "value": "opened"}, "state_changed_at": "2022-10-18T15:53:54Z", "last_updated": "2022-10-18T15:53:54Z"}
+      ]
+    },
+    {
+      "id": "device-type-sensor-smoke-1", "type": "devices.types.sensor.smoke",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "retrievable": true, "reportable": true, "parameters": {"instance": "smoke", "events": [{"value": "detected", "name": "дым"}, {"value": "not_detected", "name": "нет дыма"}]}, "state": {"instance": "smoke", "value": "not_detected"}, "state_changed_at": "2022-10-18T15:53:54Z", "last_updated": "2022-10-18T15:53:54Z"}
+      ]
+    },
+    {
+      "id": "device-type-sensor-vibration-1", "type": "devices.types.sensor.vibration",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "retrievable": true, "reportable": true, "parameters": {"instance": "vibration", "events": [{"value": "tilt", "name": "переворачивание"}, {"value": "fall", "name": "падение"}, {"value": "vibration", "name": "вибрация"}]}, "state": {"instance": "vibration", "value": "tilt"}, "state_changed_at": "2022-10-18T15:53:54Z", "last_updated": "2022-10-18T15:53:54Z"}
+      ]
+    },
+    {
+      "id": "device-type-sensor-water_leak-1", "type": "devices.types.sensor.water_leak",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "retrievable": true, "reportable": true, "parameters": {"instance": "water_leak", "events": [{"value": "dry", "name": "нет протечки"}, {"value": "leak", "name": "протечка"}]}, "state": {"instance": "water_leak", "value": "dry"}, "state_changed_at": "2022-10-18T15:53:54Z", "last_updated": "2022-10-18T15:53:54Z"}
+      ]
+    },
+    {
+      "id": "device-type-smart_meter-1", "type": "devices.types.smart_meter",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "reportable": true, "parameters": {"instance": "meter"}}
+      ]
+    },
+    {
+      "id": "device-type-smart_meter-cold_water-1", "type": "devices.types.smart_meter.cold_water",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "reportable": true, "parameters": {"instance": "water_meter", "unit": "unit.cubic_meter"}}
+      ]
+    },
+    {
+      "id": "device-type-smart_meter-electricity-1", "type": "devices.types.smart_meter.electricity",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "reportable": true, "parameters": {"instance": "electricity_meter", "unit": "unit.kilowatt_hour"}}
+      ]
+    },
+    {
+      "id": "device-type-smart_meter-gas-1", "type": "devices.types.smart_meter.gas",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "reportable": true, "parameters": {"instance": "gas_meter", "unit": "unit.cubic_meter"}}
+      ]
+    },
+    {
+      "id": "device-type-smart_meter-heat-1", "type": "devices.types.smart_meter.heat",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "reportable": true, "parameters": {"instance": "heat_meter", "unit": "unit.gigacalorie"}}
+      ]
+    },
+    {
+      "id": "device-type-smart_meter-hot_water-1", "type": "devices.types.smart_meter.hot_water",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "reportable": true, "parameters": {"instance": "water_meter", "unit": "unit.cubic_meter"}}
+      ]
+    },
+    {
+      "id": "device-type-socket-1", "type": "devices.types.socket",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-socket-2", "type": "devices.types.socket",
+      "capabilities": [
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"color_model": "hsv"}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "backlight"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-socket-3", "type": "devices.types.socket",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "amperage", "unit": "unit.ampere"}},
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "voltage", "unit": "unit.volt"}},
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "power", "unit": "unit.watt"}}
+      ]
+    },
+    {
+      "id": "device-type-switch-1", "type": "devices.types.switch",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": false}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-switch-2", "type": "devices.types.switch",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-switch-3", "type": "devices.types.switch",
+      "capabilities": [
+        {"type": "devices.capabilities.color_setting", "retrievable": true, "parameters": {"color_model": "hsv"}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "backlight"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-switch-4", "type": "devices.types.switch",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "amperage", "unit": "unit.ampere"}},
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "voltage", "unit": "unit.volt"}},
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "power", "unit": "unit.watt"}}
+      ]
+    },
+    {
+      "id": "device-type-switch-relay-1", "type": "devices.types.switch.relay",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true, "reportable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-thermostat-1", "type": "devices.types.thermostat",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "temperature", "random_access": true, "range": {"max": 40, "min": 18, "precision": 1}, "unit": "unit.temperature.celsius"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-thermostat-2", "type": "devices.types.thermostat",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "temperature", "random_access": true, "range": {"max": 40, "min": 18, "precision": 1}, "unit": "unit.temperature.celsius"}},
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "fan_speed", "modes": [{"value": "high"}, {"value": "medium"}, {"value": "low"}, {"value": "auto"}]}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-thermostat-3", "type": "devices.types.thermostat",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "temperature", "random_access": true, "range": {"max": 40, "min": 18, "precision": 1}, "unit": "unit.temperature.celsius"}},
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "fan_speed", "modes": [{"value": "high"}, {"value": "medium"}, {"value": "low"}, {"value": "auto"}]}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "oscillation"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-thermostat-4", "type": "devices.types.thermostat",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "heat", "modes": [{"value": "min"}, {"value": "normal"}, {"value": "max"}, {"value": "auto"}]}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "temperature", "unit": "unit.temperature.celsius"}},
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "pressure", "unit": "unit.pressure.bar"}}
+      ]
+    },
+    {
+      "id": "device-type-thermostat-ac-1", "type": "devices.types.thermostat.ac",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "temperature", "random_access": true, "range": {"max": 33, "min": 18, "precision": 1}, "unit": "unit.temperature.celsius"}},
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "fan_speed", "modes": [{"value": "high"}, {"value": "medium"}, {"value": "low"}, {"value": "auto"}]}},
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "thermostat", "modes": [{"value": "fan_only"}, {"value": "heat"}, {"value": "cool"}, {"value": "dry"}, {"value": "auto"}]}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "oscillation"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-thermostat-ac-2", "type": "devices.types.thermostat.ac",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "temperature", "random_access": true, "range": {"max": 33, "min": 18, "precision": 1}, "unit": "unit.temperature.celsius"}},
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "fan_speed", "modes": [{"value": "high"}, {"value": "medium"}, {"value": "low"}, {"value": "auto"}]}},
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "thermostat", "modes": [{"value": "fan_only"}, {"value": "heat"}, {"value": "cool"}, {"value": "dry"}, {"value": "auto"}]}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "temperature", "unit": "unit.temperature.celsius"}}
+      ]
+    },
+    {
+      "id": "device-type-vacuum-cleaner-1", "type": "devices.types.vacuum_cleaner",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "work_speed", "modes": [{"value": "slow"}, {"value": "medium"}, {"value": "fast"}, {"value": "turbo"}, {"value": "auto"}]}},
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "cleanup_mode", "modes": [{"value": "quiet"}, {"value": "normal"}, {"value": "eco"}, {"value": "express"}, {"value": "auto"}, {"value": "wet_cleaning"}, {"value": "dry_cleaning"}, {"value": "mixed_cleaning"}]}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-vacuum-cleaner-2", "type": "devices.types.vacuum_cleaner",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "work_speed", "modes": [{"value": "slow"}, {"value": "medium"}, {"value": "fast"}, {"value": "turbo"}, {"value": "auto"}]}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "water_level", "unit": "unit.percent"}}
+      ]
+    },
+    {
+      "id": "device-type-vacuum-cleaner-3", "type": "devices.types.vacuum_cleaner",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "battery_level", "unit": "unit.percent"}}
+      ]
+    },
+    {
+      "id": "device-type-ventilation-1", "type": "devices.types.ventilation",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "retrievable": true, "parameters": {"instance": "temperature", "random_access": true, "range": {"max": 28, "min": 18, "precision": 1}, "unit": "unit.temperature.celsius"}},
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "fan_speed", "modes": [{"value": "high"}, {"value": "medium"}, {"value": "low"}, {"value": "auto"}]}},
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "thermostat", "modes": [{"value": "fan_only"}, {"value": "heat"}, {"value": "auto"}]}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": [
+        {"type": "devices.properties.float", "retrievable": true, "parameters": {"instance": "temperature", "unit": "unit.temperature.celsius"}}
+      ]
+    },
+    {
+      "id": "device-type-ventilation-fan-1", "type": "devices.types.ventilation.fan",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "fan_speed", "modes": [{"value": "high"}, {"value": "medium"}, {"value": "low"}, {"value": "turbo"}]}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "oscillation"}},
+        {"type": "devices.capabilities.on_off", "retrievable": true}
+      ],
+      "properties": []
+    },
+    {
+      "id": "device-type-washing-machine-1", "type": "devices.types.washing_machine",
+      "capabilities": [
+        {"type": "devices.capabilities.on_off", "retrievable": true},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "pause"}},
+        {"type": "devices.capabilities.toggle", "retrievable": true, "parameters": {"instance": "controls_locked"}},
+        {"type": "devices.capabilities.mode", "retrievable": true, "parameters": {"instance": "program", "modes": [{"value": "one"}, {"value": "two"}, {"value": "three"}, {"value": "four"}, {"value": "five"}]}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "mode-instance-1", "type": "reference.mode",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "parameters": {"instance": "cleanup_mode", "modes": [{"value": "auto"}, {"value": "quiet"}]}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "mode-instance-2", "type": "reference.mode",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "parameters": {"instance": "coffee_mode", "modes": [{"value": "latte"}, {"value": "cappuccino"}]}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "mode-instance-3", "type": "reference.mode",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "parameters": {"instance": "dishwashing", "modes": [{"value": "auto"}, {"value": "intensive"}, {"value": "glass"}, {"value": "express"}]}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "mode-instance-4", "type": "reference.mode",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "parameters": {"instance": "fan_speed", "modes": [{"value": "high"}, {"value": "medium"}]}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "mode-instance-5", "type": "reference.mode",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "parameters": {"instance": "heat", "modes": [{"value": "auto"}, {"value": "min"}, {"value": "max"}]}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "mode-instance-6", "type": "reference.mode",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "parameters": {"instance": "input_source", "modes": [{"value": "one"}, {"value": "two"}]}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "mode-instance-7", "type": "reference.mode",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "parameters": {"instance": "program", "modes": [{"value": "auto"}, {"value": "ten"}]}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "mode-instance-8", "type": "reference.mode",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "parameters": {"instance": "swing", "modes": [{"value": "vertical"}, {"value": "horizontal"}]}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "mode-instance-9", "type": "reference.mode",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "parameters": {"instance": "tea_mode", "modes": [{"value": "express"}, {"value": "black_tea"}, {"value": "green_tea"}, {"value": "oolong_tea"}]}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "mode-instance-10", "type": "reference.mode",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "parameters": {"instance": "thermostat", "modes": [{"value": "fan_only"}, {"value": "heat"}]}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "mode-instance-11", "type": "reference.mode",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "parameters": {"instance": "ventilation_mode", "modes": [{"value": "supply_air"}, {"value": "extraction_air"}]}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "mode-instance-12", "type": "reference.mode",
+      "capabilities": [
+        {"type": "devices.capabilities.mode", "parameters": {"instance": "work_speed", "modes": [{"value": "fast"}, {"value": "slow"}]}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "toggle-instance-1", "type": "reference.toggle",
+      "capabilities": [
+        {"type": "devices.capabilities.toggle", "parameters": {"instance": "backlight"}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "toggle-instance-2", "type": "reference.toggle",
+      "capabilities": [
+        {"type": "devices.capabilities.toggle", "parameters": {"instance": "controls_locked"}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "toggle-instance-3", "type": "reference.toggle",
+      "capabilities": [
+        {"type": "devices.capabilities.toggle", "parameters": {"instance": "ionization"}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "toggle-instance-4", "type": "reference.toggle",
+      "capabilities": [
+        {"type": "devices.capabilities.toggle", "parameters": {"instance": "keep_warm"}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "toggle-instance-5", "type": "reference.toggle",
+      "capabilities": [
+        {"type": "devices.capabilities.toggle", "parameters": {"instance": "mute"}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "toggle-instance-6", "type": "reference.toggle",
+      "capabilities": [
+        {"type": "devices.capabilities.toggle", "parameters": {"instance": "oscillation"}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "toggle-instance-7", "type": "reference.toggle",
+      "capabilities": [
+        {"type": "devices.capabilities.toggle", "parameters": {"instance": "pause"}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "range-instance-1", "type": "reference.range",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "parameters": {"instance": "brightness", "unit": "unit.percent", "range": {"min": 0, "max": 100, "precision": 10}}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "range-instance-2", "type": "reference.range",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "parameters": {"instance": "channel", "random_access": true, "range": {"min": 0, "max": 999, "precision": 1}}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "range-instance-3", "type": "reference.range",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "parameters": {"instance": "humidity", "random_access": true, "range": {"max": 100, "min": 10, "precision": 10}, "unit": "unit.percent"}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "range-instance-4", "type": "reference.range",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "parameters": {"instance": "open", "random_access": true, "range": {"max": 100, "min": 0, "precision": 10}, "unit": "unit.percent"}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "range-instance-5", "type": "reference.range",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "parameters": {"instance": "temperature", "random_access": true, "range": {"max": 40, "min": 18, "precision": 1}, "unit": "unit.temperature.celsius"}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "range-instance-6", "type": "reference.range",
+      "capabilities": [
+        {"type": "devices.capabilities.range", "parameters": {"instance": "volume", "random_access": true, "unit": "unit.percent", "range": {"min": 0, "max": 100, "precision": 10}}}
+      ],
+      "properties": []
+    },
+    {
+      "id": "event-instance-1", "type": "reference.event",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "parameters": {"instance": "vibration", "events": [{"value": "tilt"}, {"value": "fall"}]}}
+      ]
+    },
+    {
+      "id": "event-instance-2", "type": "reference.event",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "parameters": {"instance": "open", "events": [{"value": "opened"}, {"value": "closed"}]}}
+      ]
+    },
+    {
+      "id": "event-instance-3", "type": "reference.event",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "parameters": {"instance": "button", "events": [{"value": "click"}, {"value": "double_click"}]}}
+      ]
+    },
+    {
+      "id": "event-instance-4", "type": "reference.event",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "parameters": {"instance": "motion", "events": [{"value": "detected"}, {"value": "not_detected"}]}}
+      ]
+    },
+    {
+      "id": "event-instance-5", "type": "reference.event",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "parameters": {"instance": "smoke", "events": [{"value": "detected"}, {"value": "not_detected"}]}}
+      ]
+    },
+    {
+      "id": "event-instance-6", "type": "reference.event",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "parameters": {"instance": "gas", "events": [{"value": "detected"}, {"value": "not_detected"}]}}
+      ]
+    },
+    {
+      "id": "event-instance-7", "type": "reference.event",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "parameters": {"instance": "battery_level", "events": [{"value": "low"}, {"value": "normal"}]}}
+      ]
+    },
+    {
+      "id": "event-instance-8", "type": "reference.event",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "parameters": {"instance": "food_level", "events": [{"value": "empty"}, {"value": "low"}, {"value": "normal"}]}}
+      ]
+    },
+    {
+      "id": "event-instance-9", "type": "reference.event",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "parameters": {"instance": "water_level", "events": [{"value": "empty"}, {"value": "low"}, {"value": "normal"}]}}
+      ]
+    },
+    {
+      "id": "event-instance-10", "type": "reference.event",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.event", "parameters": {"instance": "water_leak", "events": [{"value": "dry"}, {"value": "leak"}]}}
+      ]
+    },
+    {
+      "id": "float-instance-1", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "amperage", "unit": "unit.ampere"}}
+      ]
+    },
+    {
+      "id": "float-instance-2", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "battery_level", "unit": "unit.percent"}}
+      ]
+    },
+    {
+      "id": "float-instance-3", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "co2_level", "unit": "unit.ppm"}}
+      ]
+    },
+    {
+      "id": "float-instance-4", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "electricity_meter", "unit": "unit.kilowatt_hour"}}
+      ]
+    },
+    {
+      "id": "float-instance-5", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "food_level", "unit": "unit.percent"}}
+      ]
+    },
+    {
+      "id": "float-instance-6", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "gas_meter", "unit": "unit.cubic_meter"}}
+      ]
+    },
+    {
+      "id": "float-instance-7", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "heat_meter", "unit": "unit.gigacalorie"}}
+      ]
+    },
+    {
+      "id": "float-instance-8", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "humidity", "unit": "unit.percent"}}
+      ]
+    },
+    {
+      "id": "float-instance-9", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "illumination", "unit": "unit.illumination.lux"}}
+      ]
+    },
+    {
+      "id": "float-instance-10", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "meter"}}
+      ]
+    },
+    {
+      "id": "float-instance-11", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "pm1_density", "unit": "unit.density.mcg_m3"}}
+      ]
+    },
+    {
+      "id": "float-instance-12", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "pm2.5_density", "unit": "unit.density.mcg_m3"}}
+      ]
+    },
+    {
+      "id": "float-instance-13", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "pm10_density", "unit": "unit.density.mcg_m3"}}
+      ]
+    },
+    {
+      "id": "float-instance-14", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "power", "unit": "unit.watt"}}
+      ]
+    },
+    {
+      "id": "float-instance-15", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "pressure", "unit": "unit.pressure.mmhg"}}
+      ]
+    },
+    {
+      "id": "float-instance-16", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "temperature", "unit": "unit.temperature.celsius"}}
+      ]
+    },
+    {
+      "id": "float-instance-17", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "tvoc", "unit": "unit.density.mcg_m3"}}
+      ]
+    },
+    {
+      "id": "float-instance-18", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "voltage", "unit": "unit.volt"}}
+      ]
+    },
+    {
+      "id": "float-instance-19", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "water_level", "unit": "unit.percent"}}
+      ]
+    },
+    {
+      "id": "float-instance-20", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "water_meter", "unit": "unit.cubic_meter"}}
+      ]
+    },
+    {
+      "id": "float-units-1", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "pressure", "unit": "unit.pressure.atm"}}
+      ]
+    },
+    {
+      "id": "float-units-2", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "pressure", "unit": "unit.pressure.pascal"}}
+      ]
+    },
+    {
+      "id": "float-units-3", "type": "reference.float",
+      "capabilities": [],
+      "properties": [
+        {"type": "devices.properties.float", "parameters": {"instance": "temperature", "unit": "unit.temperature.kelvin"}}
+      ]
+    }
+  ]
+}

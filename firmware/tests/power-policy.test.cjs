@@ -29,7 +29,7 @@ assert.equal(knob(p,60300),false,'ongoing burst consumed');assert.equal(knob(p,6
 p=fresh();p.lastInput=0xfffffff0;p.sleepSeconds=15;assert.equal(idle(p,20,false),false);assert.equal(idle(p,16000,false),true,'timer wrap');
 p=fresh();p.sleeping=true;knob(p,0xfffffff0);assert.equal(knob(p,20),false);assert.equal(knob(p,300),true,'burst timer wrap');
 const lcd=fs.readFileSync(path.join(__dirname,'../MediaKnob/lcd_bsp.c'),'utf8');
-assert.match(lcd,/if \(powerDisplaySleeping\(\)\) \{\s*frame_flushes = 0;\s*lv_disp_flush_ready\(drv\);\s*return;\s*\}/,'sleep discards staged frame and releases LVGL without DMA');
+assert.match(lcd,/if \(powerDisplaySleeping\(\)\) \{\s*frame_flushes = 0;\s*overview_base = NULL;\s*full_refresh_requested = false;\s*lv_disp_flush_ready\(drv\);\s*return;\s*\}/,'sleep discards staged frame and releases LVGL without DMA');
 assert.match(lcd,/getTouch\(&tp_x,&tp_y\);\s*if \(!powerTouchInput/,'touch polling runs before wake filter even asleep');
 const main=fs.readFileSync(path.join(__dirname,'../MediaKnob/MediaKnob.ino'),'utf8');
 assert.match(main,/displaySettings\.putUChar\("brightness", displayBrightness\);\s*}\s*powerSetBrightness\(displayBrightness\);/,'same-value brightness must still wake');

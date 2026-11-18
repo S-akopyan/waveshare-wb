@@ -3,16 +3,30 @@
 #include "lcd_config.h"
 #include "lcd_rotation.h"
 #include "lcd_frame.h"
+#include "overview_perf.h"
 #include "esp_heap_caps.h"
 #include "cst816.h"
 #include "power_bsp.h"
+static lv_timer_t *touch_timer;
+static bool touch_down;
 static SemaphoreHandle_t lcd_dma_ready = NULL;
 static lv_color_t *lcd_frame = NULL;
+static lv_color_t *lcd_spare_frame = NULL;
+static lv_color_t *lcd_pending_frame = NULL;
 static lv_color_t *lcd_dma_buffer = NULL;
 static int frame_x1, frame_y1, frame_x2, frame_y2;
 static uint32_t frame_started_us, frame_flushes;
 static lcd_render_stats_t render_stats;
 static bool lcd_publish_frame(esp_lcd_panel_handle_t panel);
+static bool lcd_publish_pixels(esp_lcd_panel_handle_t panel, const lv_color_t *pixels, int x1, int y1, int x2, int y2);
+static TaskHandle_t lcd_publisher;
+static SemaphoreHandle_t lcd_publish_done;
+static bool full_refresh_requested, async_refresh, async_success;
+static const lv_color_t *overview_base;
+static const int16_t *overview_left,*overview_right;
+static uint32_t async_started_us, async_flush_count;
+static int async_perf_index = -1;
+static void lcd_publish_task(void *panel);
 static SemaphoreHandle_t lvgl_mux = NULL; //mutex semaphores
 #define LCD_HOST    SPI2_HOST
 
@@ -270,6 +284,16 @@ void lcd_lvgl_Init(void)
   // Keep the second existing allocation exclusively for DMA. Even on a DMA
   // timeout, LVGL may safely reuse buf1 without changing the in-flight source.
   lcd_dma_buffer = buf2;
+  lcd_spare_frame = heap_caps_malloc(EXAMPLE_LCD_H_RES * EXAMPLE_LCD_V_RES * sizeof(lv_color_t),
+                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (lcd_spare_frame) {
+    lcd_publish_done = xSemaphoreCreateBinary();
+    if (!lcd_publish_done || xTaskCreatePinnedToCore(lcd_publish_task, "lcd-publish", 3072, panel_handle, 2, &lcd_publisher, 0) != pdPASS) {
+      if (lcd_publish_done) vSemaphoreDelete(lcd_publish_done);
+      heap_caps_free(lcd_spare_frame);
+      lcd_spare_frame = NULL;
+    }
+  }
   lv_disp_draw_buf_init(&disp_buf, buf1, NULL, EXAMPLE_LCD_H_RES * EXAMPLE_LVGL_BUF_HEIGHT);
   lv_disp_drv_init(&disp_drv);
   disp_drv.hor_res = EXAMPLE_LCD_H_RES;
@@ -290,6 +314,7 @@ void lcd_lvgl_Init(void)
   indev_drv.disp = disp;
   indev_drv.read_cb = example_lvgl_touch_cb;
   lv_indev_drv_register(&indev_drv);
+  touch_timer = indev_drv.read_timer;
 
   const esp_timer_create_args_t lvgl_tick_timer_args = 
   {
@@ -364,13 +389,18 @@ static bool example_notify_lvgl_flush_ready(esp_lcd_panel_io_handle_t panel_io, 
 
 static bool lcd_publish_frame(esp_lcd_panel_handle_t panel)
 {
-  const int width = frame_x2 - frame_x1 + 1;
+  return lcd_publish_pixels(panel, lcd_frame, frame_x1, frame_y1, frame_x2, frame_y2);
+}
+
+static bool lcd_publish_pixels(esp_lcd_panel_handle_t panel, const lv_color_t *pixels, int x1, int y1, int x2, int y2)
+{
+  const int width = x2 - x1 + 1;
   const uint32_t started = (uint32_t)esp_timer_get_time();
   bool ok = true;
   // The official board schematic leaves LCD_TE unconnected. Staging removes
   // render gaps and publishes top-to-bottom, but cannot guarantee atomic scan.
-  for (int y = frame_y1; y <= frame_y2;) {
-    int rows = frame_y2 - y + 1;
+  for (int y = y1; y <= y2;) {
+    int rows = y2 - y + 1;
     if (rows > EXAMPLE_LVGL_BUF_HEIGHT) rows = EXAMPLE_LVGL_BUF_HEIGHT;
     // Never overwrite a source while DMA owns it, including after a timeout.
     if (xSemaphoreTake(lcd_dma_ready, pdMS_TO_TICKS(LCD_DMA_TIMEOUT_MS)) != pdTRUE) {
@@ -379,11 +409,10 @@ static bool lcd_publish_frame(esp_lcd_panel_handle_t panel)
     }
     for (int row = 0; row < rows; ++row) {
       memcpy(lcd_dma_buffer + row * width,
-             lcd_frame + (y + row) * EXAMPLE_LCD_H_RES + frame_x1,
+             pixels + (y + row) * EXAMPLE_LCD_H_RES + x1,
              width * sizeof(lv_color_t));
     }
-    esp_err_t error = esp_lcd_panel_draw_bitmap(panel, frame_x1, y,
-                                               frame_x2 + 1, y + rows, lcd_dma_buffer);
+    esp_err_t error = esp_lcd_panel_draw_bitmap(panel, x1, y, x2 + 1, y + rows, lcd_dma_buffer);
     if (error != ESP_OK) {
       // Submission failed: no color completion callback owns this token.
       xSemaphoreGive(lcd_dma_ready);
@@ -407,17 +436,106 @@ static bool lcd_publish_frame(esp_lcd_panel_handle_t panel)
   return ok;
 }
 
+static void lcd_publish_task(void *panel)
+{
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    async_success = lcd_publish_pixels(panel, lcd_pending_frame, 0, 0, EXAMPLE_LCD_H_RES - 1, EXAMPLE_LCD_V_RES - 1);
+    if (async_perf_index >= 0) {
+      OverviewPerfFrame *sample = &overviewPerfFrames[async_perf_index];
+      sample->publishUs = render_stats.lastPublishUs;
+      __atomic_store_n(&sample->completeUs, async_success ? (uint32_t)esp_timer_get_time() : 1, __ATOMIC_RELEASE);
+    }
+    if (async_success) {
+      render_stats.lastFlushCount = async_flush_count;
+      render_stats.lastFrameUs = (uint32_t)esp_timer_get_time() - async_started_us;
+    }
+    xSemaphoreGive(lcd_publish_done);
+  }
+}
+
+static bool lcd_wait_for_publish(void)
+{
+  if (!lcd_pending_frame) return true;
+  xSemaphoreTake(lcd_publish_done, portMAX_DELAY);
+  lcd_spare_frame = lcd_pending_frame;
+  lcd_pending_frame = NULL;
+  return async_success;
+}
+
+void lcd_queue_full_refresh(bool enabled)
+{
+  overview_base = NULL;
+  full_refresh_requested = enabled && lcd_publisher != NULL;
+}
+
+// The overview already composes its opaque background in screen coordinates.
+bool lcd_queue_overview_base(const lv_color_t *pixels,const int16_t *left,const int16_t *right)
+{
+  if (!lcd_publisher || frame_flushes) return false;
+  overview_base = pixels;
+  overview_left = left;
+  overview_right = right;
+  full_refresh_requested = true;
+  return true;
+}
+
+static __attribute__((optimize("O3"))) void stage_overview_base(void)
+{
+  // Both full-screen RGB565 buffers are word aligned. Reverse pixel pairs in
+  // one pass to match the panel orientation used by LVGL's overlay flush.
+  typedef uint32_t pixel_pair_t __attribute__((may_alias));
+  const pixel_pair_t *src = (const pixel_pair_t *)overview_base;
+  pixel_pair_t *end = (pixel_pair_t *)lcd_frame + EXAMPLE_LCD_H_RES * EXAMPLE_LCD_V_RES / 2;
+  pixel_pair_t line[EXAMPLE_LCD_H_RES / 2];
+  for (int y = 0; y < EXAMPLE_LCD_V_RES; ++y) {
+    memset(line, 0, sizeof(line));
+    const int first = overview_left[y] / 2;
+    const int last = overview_right[y] < 0 ? -1 : overview_right[y] / 2;
+    for (int x = first; x <= last; ++x) {
+      uint32_t pair = src[x];
+      line[EXAMPLE_LCD_H_RES / 2 - 1 - x] = (pair >> 16) | (pair << 16);
+    }
+    src += EXAMPLE_LCD_H_RES / 2;
+    end -= EXAMPLE_LCD_H_RES / 2;
+    memcpy(end, line, sizeof(line));
+  }
+  overview_base = NULL;
+}
+
 static void example_lvgl_flush_cb(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *color_map)
 {
   if (powerDisplaySleeping()) {
     frame_flushes = 0;
+    overview_base = NULL;
+    full_refresh_requested = false;
     lv_disp_flush_ready(drv);
     return;
   }
   if (frame_flushes == 0) {
+    async_refresh = full_refresh_requested;
+    full_refresh_requested = false;
     frame_started_us = (uint32_t)esp_timer_get_time();
     frame_x1 = area->x1; frame_x2 = area->x2;
     frame_y1 = area->y1; frame_y2 = area->y2;
+    if (async_refresh && overview_base) {
+      stage_overview_base();
+      frame_x1 = frame_y1 = 0;
+      frame_x2 = EXAMPLE_LCD_H_RES - 1;
+      frame_y2 = EXAMPLE_LCD_V_RES - 1;
+    }
+    if (!async_refresh && lcd_pending_frame) {
+      // A partial update needs the complete previous image behind its dirty rectangles.
+      bool published = lcd_wait_for_publish();
+      lv_color_t *empty = lcd_frame;
+      lcd_frame = lcd_spare_frame;
+      lcd_spare_frame = empty;
+      if (!published) {
+        frame_x1 = frame_y1 = 0;
+        frame_x2 = EXAMPLE_LCD_H_RES - 1;
+        frame_y2 = EXAMPLE_LCD_V_RES - 1;
+      }
+    }
   } else {
     if (area->x1 < frame_x1) frame_x1 = area->x1;
     if (area->x2 > frame_x2) frame_x2 = area->x2;
@@ -428,11 +546,41 @@ static void example_lvgl_flush_cb(lv_disp_drv_t *drv, const lv_area_t *area, lv_
   lcdFrameCopy((uint16_t *)lcd_frame, EXAMPLE_LCD_H_RES,
                area->x1, area->y1, area->x2, area->y2, (const uint16_t *)color_map);
   if (lv_disp_flush_is_last(drv)) {
+    if (async_refresh && frame_x1 == 0 && frame_y1 == 0 &&
+        frame_x2 == EXAMPLE_LCD_H_RES - 1 && frame_y2 == EXAMPLE_LCD_V_RES - 1) {
+      uint32_t staged = (uint32_t)esp_timer_get_time();
+      lcd_wait_for_publish();
+      async_perf_index = overviewPerfCurrent;
+      overviewPerfCurrent = -1;
+      if (async_perf_index >= 0) {
+        OverviewPerfFrame *sample = &overviewPerfFrames[async_perf_index];
+        sample->composeUs = staged - frame_started_us;
+        sample->waitUs = (uint32_t)esp_timer_get_time() - staged;
+      }
+      lcd_pending_frame = lcd_frame;
+      lcd_frame = lcd_spare_frame;
+      lcd_spare_frame = NULL;
+      async_started_us = frame_started_us;
+      async_flush_count = frame_flushes;
+      frame_flushes = 0;
+      xTaskNotifyGive(lcd_publisher);
+      lv_disp_flush_ready(drv);
+      return;
+    }
+    lcd_wait_for_publish();
+    uint32_t sync_staged = (uint32_t)esp_timer_get_time();
     if (!lcd_publish_frame((esp_lcd_panel_handle_t)drv->user_data)) {
       // Retain the entire dirty union for the next refresh, so failed stripes
       // get repaired even when the next LVGL invalidation is a small region.
       lv_disp_flush_ready(drv);
       return;
+    }
+    if (overviewPerfCurrent >= 0) {
+      OverviewPerfFrame *sample = &overviewPerfFrames[overviewPerfCurrent];
+      sample->composeUs = sync_staged - frame_started_us;
+      sample->publishUs = render_stats.lastPublishUs;
+      sample->completeUs = (uint32_t)esp_timer_get_time();
+      overviewPerfCurrent = -1;
     }
     render_stats.lastFlushCount = frame_flushes;
     render_stats.lastFrameUs = (uint32_t)esp_timer_get_time() - frame_started_us;
@@ -462,13 +610,23 @@ void example_lvgl_rounder_cb(struct _lv_disp_drv_t *disp_drv, lv_area_t *area)
   area->x2 = ((x2 >> 1) << 1) + 1;
   area->y2 = ((y2 >> 1) << 1) + 1;
 }
+// Sample a held finger before computing the next camera position. Keeping the
+// timer registered preserves LVGL's normal first-contact and wake handling.
+void lcd_poll_drag_touch(void)
+{
+  if (touch_down && touch_timer && lv_tick_elaps(touch_timer->last_run) >= 8 && !powerDisplaySleeping()) {
+    lv_timer_reset(touch_timer);
+    lv_indev_read_timer_cb(touch_timer);
+  }
+}
 static void example_lvgl_touch_cb(lv_indev_drv_t *drv, lv_indev_data_t *data)
 {
   uint16_t tp_x,tp_y;
   uint8_t win = getTouch(&tp_x,&tp_y);
-  if (!powerTouchInput(win != 0)) { data->state = LV_INDEV_STATE_RELEASED; return; }
+  if (!powerTouchInput(win != 0)) { touch_down=false; data->state = LV_INDEV_STATE_RELEASED; return; }
   if (win)
   {
+    touch_down=true;
     data->point.x = lcdTouchCoordinate(tp_x, EXAMPLE_LCD_H_RES);
     data->point.y = lcdTouchCoordinate(tp_y, EXAMPLE_LCD_V_RES);
     data->state = LV_INDEV_STATE_PRESSED;
@@ -487,6 +645,12 @@ uint16_t lcd_rotation_degrees(void)
 
 bool lcd_set_display_sleep(bool sleeping)
 {
+  if (lcd_pending_frame) {
+    lcd_wait_for_publish();
+    lv_color_t *empty = lcd_frame;
+    lcd_frame = lcd_spare_frame;
+    lcd_spare_frame = empty;
+  }
   lv_disp_t *display = lv_disp_get_default();
   if (!display || !display->driver || !display->driver->user_data) return false;
   // SH8601 disp_on_off uses esp_lcd_panel_io_tx_param. The IDF contract

@@ -12,7 +12,7 @@ public sealed class WifiSetupForm : Form
     private readonly ComboBox port = new() { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly TextBox host = new() { Dock = DockStyle.Fill };
     private readonly TextBox key = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true, MaxLength = 64 };
-    private readonly Label status = new() { Dock = DockStyle.Fill, Text = "ПК и ручка должны быть в одной локальной сети.", AutoEllipsis = true };
+    private readonly Label status = new() { Dock = DockStyle.Fill, Text = "ПК и устройство должны быть в одной локальной сети.", AutoEllipsis = true };
     public WifiSettings? Result { get; private set; }
     private bool working;
 
@@ -24,14 +24,14 @@ public sealed class WifiSetupForm : Form
         var usbTab = new TabPage("Настроить через USB"); var manualTab = new TabPage("Уже настроено / через точку доступа");
         tabs.TabPages.AddRange([usbTab, manualTab]);
         var usbRows = CreateLayout(); usbTab.Controls.Add(usbRows);
-        Add(usbRows, "COM-порт ручки", port); Add(usbRows, "Wi-Fi 2,4 ГГц · название сети", ssid); Add(usbRows, "Пароль сети", password);
+        Add(usbRows, "COM-порт устройства", port); Add(usbRows, "Wi-Fi 2,4 ГГц · название сети", ssid); Add(usbRows, "Пароль сети", password);
         var configure = new Button { Text = "Сохранить сеть и подключить", Dock = DockStyle.Fill, Height = 36 };
         usbRows.Controls.Add(configure);
-        var ap = new Button { Text = "Включить точку настройки на ручке", Dock = DockStyle.Fill, Height = 36 }; usbRows.Controls.Add(ap);
-        usbRows.Controls.Add(new Label { Text = "Пароль сети передаётся по USB и сохраняется только на ручке.\nПосле настройки кабель может использоваться только для питания.", AutoSize = true });
+        var ap = new Button { Text = "Включить точку настройки на устройстве", Dock = DockStyle.Fill, Height = 36 }; usbRows.Controls.Add(ap);
+        usbRows.Controls.Add(new Label { Text = "Пароль сети передаётся по USB и сохраняется только на устройстве.\nПосле настройки кабель может использоваться только для питания.", AutoSize = true });
         var manualRows = CreateLayout(); manualTab.Controls.Add(manualRows);
-        manualRows.Controls.Add(new Label { Text = "Подключитесь телефоном к MediaKnob-XXXX. Пароль виден на экране ручки. Откройте http://192.168.4.1:18790, введите сеть и скопируйте код сопряжения. Затем укажите IP ручки из вашей сети и код ниже.", AutoSize = true, MaximumSize = new Size(510, 0) });
-        Add(manualRows, "IP-адрес ручки в домашней сети", host); Add(manualRows, "Код сопряжения (64 символа)", key);
+        manualRows.Controls.Add(new Label { Text = "Подключитесь телефоном к MediaKnob-XXXX. Пароль виден на экране устройства. Откройте http://192.168.4.1:18790, введите сеть и скопируйте код сопряжения. Затем укажите IP устройства из вашей сети и код ниже.", AutoSize = true, MaximumSize = new Size(510, 0) });
+        Add(manualRows, "IP-адрес устройства в домашней сети", host); Add(manualRows, "Код сопряжения (64 символа)", key);
         var pair = new Button { Text = "Проверить и сохранить сопряжение", Dock = DockStyle.Fill, Height = 36 }; manualRows.Controls.Add(pair);
         status.Padding = new Padding(18); Controls.Add(status); Controls.Add(tabs);
         port.Items.AddRange(SerialPort.GetPortNames().Order().Cast<object>().ToArray());
@@ -41,7 +41,7 @@ public sealed class WifiSetupForm : Form
         {
             if (port.SelectedItem is not string name) throw new IOException("Выберите COM-порт.");
             if (Encoding.UTF8.GetByteCount(ssid.Text) is < 1 or > 32) throw new IOException("Название сети должно занимать 1–32 байта UTF-8.");
-            status.Text = "Подключаю ручку к сети… Это может занять до 40 секунд.";
+            status.Text = "Подключаю устройство к сети… Это может занять до 40 секунд.";
             var generated = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
             var configured = await WifiProvisioner.ConfigureAsync(name, ssid.Text, password.Text, generated);
             password.Clear();
@@ -53,7 +53,7 @@ public sealed class WifiSetupForm : Form
         });
         pair.Click += async (_, _) => await WorkAsync(async () =>
         {
-            if (!PairingProof.IsKey(key.Text.Trim())) throw new IOException("Скопируйте полный код сопряжения из веб-страницы ручки.");
+            if (!PairingProof.IsKey(key.Text.Trim())) throw new IOException("Скопируйте полный код сопряжения из веб-страницы устройства.");
             var settings = new WifiSettings(host.Text.Trim(), key.Text.Trim(), "");
             var info = await DeviceHttp.GetInfoAsync(settings);
             Result = settings with { DeviceId = info.DeviceId }; Result.Save(); DialogResult = DialogResult.OK; Close();
@@ -62,7 +62,7 @@ public sealed class WifiSetupForm : Form
         {
             if (port.SelectedItem is not string name) throw new IOException("Выберите COM-порт.");
             await WifiProvisioner.EnableApAsync(name);
-            status.Text = "Точка настройки включена. Данные подключения появятся на экране ручки."; tabs.SelectedTab = manualTab;
+            status.Text = "Точка настройки включена. Данные подключения появятся на экране устройства."; tabs.SelectedTab = manualTab;
         });
         FormClosing += (_, e) => { if (working) e.Cancel = true; };
     }

@@ -1,0 +1,20 @@
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'C:/Waveshare/src/Waveshare.DesktopUI/node_modules/playwright');
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+(async()=>{const browser=await chromium.launch({channel:'chrome',headless:true});try{const page=await browser.newPage({viewport:{width:1200,height:850},deviceScaleFactor:1});const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('http://127.0.0.1:4186/meters');await page.waitForFunction(()=>window.meterState);await page.screenshot({path:path.join(__dirname,'../../artifacts/electric-meter-preview.png')});
+ await page.locator('#kettle').click();await page.waitForFunction(()=>Math.abs(window.meterState.power-2.2)<.01);const a=await page.evaluate(()=>window.meterState);await page.waitForTimeout(500);const b=await page.evaluate(()=>window.meterState);assert(b.kwh>a.kwh);assert(b.phase!==a.phase);assert(Math.abs(b.amps-b.power*1000/b.volts)<.000001);
+ await page.locator('#toggle').click();await page.waitForFunction(()=>window.meterState.power===0);const stopped=await page.evaluate(()=>window.meterState);await page.waitForTimeout(200);assert.equal((await page.evaluate(()=>window.meterState)).kwh,stopped.kwh);assert.equal((await page.evaluate(()=>window.meterState)).phase,stopped.phase);
+ const box=await page.locator('#meter').boundingBox();
+ async function swipe(direction){await page.mouse.move(box.x+box.width*.5,box.y+box.height*.6);await page.mouse.down();await page.mouse.move(box.x+box.width*.5+direction*100,box.y+box.height*.6,{steps:10});await page.mouse.up();}
+ const initialTargets=await page.evaluate(()=>window.meterState.meters.map(m=>m.target));
+ for(const expected of ['cold','hot','electricity']){await swipe(-1);await page.waitForFunction(id=>window.meterState.card===id,expected);await page.screenshot({path:path.join(__dirname,`../../artifacts/meter-${expected}-preview.png`)});}
+ await swipe(1);await page.waitForFunction(()=>window.meterState.card==='hot');assert.deepEqual(await page.evaluate(()=>window.meterState.meters.map(m=>m.target)),initialTargets);
+ await page.getByRole('button',{name:'Душ · 6 л/мин'}).click();await page.waitForFunction(()=>Math.abs(window.meterState.power-6)<.01);
+ const waterStart=await page.evaluate(()=>window.meterState.kwh);await page.waitForTimeout(300);assert((await page.evaluate(()=>window.meterState.kwh))>waterStart);
+ await page.getByRole('button',{name:'Холодная вода',exact:true}).click();await page.waitForFunction(()=>window.meterState.card==='cold');assert.equal(await page.evaluate(()=>window.meterState.target),6.2);
+ const targetsBeforeReturn=await page.evaluate(()=>window.meterState.meters.map(m=>m.target));
+ await page.mouse.move(box.x+box.width*.5,box.y+box.height*.6);await page.mouse.down();await page.mouse.move(box.x+box.width*.5-70,box.y+box.height*.6,{steps:4});await page.mouse.move(box.x+box.width*.5,box.y+box.height*.6,{steps:4});await page.mouse.up();
+ await page.waitForFunction(()=>window.meterState.card==='hot');assert.deepEqual(await page.evaluate(()=>window.meterState.meters.map(m=>m.target)),targetsBeforeReturn);
+ console.log('PASS: three-card swipes wrap both ways without toggling, water accumulates m³, loads remain independent');
+ await page.setViewportSize({width:390,height:844});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.deepEqual(errors,[]);
+ await page.evaluate(()=>{document.querySelector('#dynamic').style.display='none';document.querySelector('main').style.cssText='display:block;padding:0';document.querySelector('.device').style.cssText='width:360px;height:360px;padding:0;border:0;box-shadow:none';document.querySelector('.glass').style.cssText='border:0;border-radius:0;width:360px;height:360px;box-shadow:none';});await page.locator('#meter').screenshot({path:path.join(__dirname,'../../artifacts/electric-meter-face.png')});console.log('PASS: moving needles/disk, accumulated energy, settled zero stop, responsive layout, no browser errors; screenshots exported');
+}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1});

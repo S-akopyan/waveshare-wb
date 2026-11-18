@@ -38,6 +38,9 @@ typedef struct {
 } lcd_render_stats_t;
 lcd_render_stats_t lcd_render_stats(void);
 void lcd_lvgl_Init(void);
+void lcd_poll_drag_touch(void);
+bool lcd_queue_overview_base(const lv_color_t *pixels,const int16_t *left,const int16_t *right);
+void lcd_queue_full_refresh(bool enabled);
 bool lcd_set_display_sleep(bool sleeping);
 uint16_t lcd_rotation_degrees(void);
 static void example_lvgl_touch_cb(lv_indev_drv_t *drv, lv_indev_data_t *data);

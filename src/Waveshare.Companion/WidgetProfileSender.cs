@@ -11,7 +11,7 @@ public sealed class WidgetProfileSender
     {
         if (command.Type is not ("profile_ack" or "profile_error")) return false;
         if (command.Transfer != transfer || pending is null) return true;
-        if (command.Type == "profile_error") pending.TrySetException(new IOException(command.Value ?? "Ручка отклонила профиль."));
+        if (command.Type == "profile_error") pending.TrySetException(new IOException(command.Value ?? "Устройство отклонило профиль."));
         else if (command.Value == hash) pending.TrySetResult(hash);
         return true;
     }

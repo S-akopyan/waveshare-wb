@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Waveshare.Core;
 
 public sealed record DeviceCommand(string Type, int Delta = 0, string? Target = null, int Request = 0, string? Value = null, string? Transfer = null, int? Brightness = null,
-    int? SleepSeconds = null, bool? HapticsEnabled = null, bool? HapticsAvailable = null, bool? DisplaySleeping = null)
+    int? SleepSeconds = null, bool? HapticsEnabled = null, bool? HapticsAvailable = null, bool? DisplaySleeping = null, int? BatteryPercent = null, bool? ExternalPower = null)
 {
     public static DeviceCommand? Parse(string line)
     {
@@ -60,7 +60,8 @@ public sealed record DeviceCommand(string Type, int Delta = 0, string? Target = 
                 "hello" when root.TryGetProperty("version", out var v) && v.TryGetInt32(out var version) && version == 1 => new("hello", Value: root.TryGetProperty("firmware", out var firmware) && firmware.ValueKind == JsonValueKind.String ? firmware.GetString()?[..Math.Min(firmware.GetString()!.Length, 80)] : null,
                     Brightness: root.TryGetProperty("brightness", out var brightness) && brightness.ValueKind == JsonValueKind.Number && brightness.TryGetInt32(out var level) && level is >= 1 and <= 100 ? level : null,
                     SleepSeconds: root.TryGetProperty("sleepSeconds", out var sleep) && sleep.ValueKind == JsonValueKind.Number && sleep.TryGetInt32(out var seconds) && seconds is 0 or 15 or 30 or 60 or 120 or 300 ? seconds : null,
-                    HapticsEnabled: OptionalBoolean("hapticsEnabled"), HapticsAvailable: OptionalBoolean("hapticsAvailable"), DisplaySleeping: OptionalBoolean("displaySleeping")),
+                    HapticsEnabled: OptionalBoolean("hapticsEnabled"), HapticsAvailable: OptionalBoolean("hapticsAvailable"), DisplaySleeping: OptionalBoolean("displaySleeping"), ExternalPower: OptionalBoolean("externalPower"),
+                    BatteryPercent: root.TryGetProperty("batteryPercent",out var battery) && battery.ValueKind==JsonValueKind.Number && battery.TryGetInt32(out var percent) && percent is >=0 and <=100 ? percent : null),
                 "volume_delta" when root.TryGetProperty("delta", out var d) && d.ValueKind == JsonValueKind.Number &&
                     d.TryGetInt32(out var delta) && delta is >= -100 and <= 100 => new(name, delta),
                 "play_pause" or "next" or "previous" or "mute" or "ping" => new(name),

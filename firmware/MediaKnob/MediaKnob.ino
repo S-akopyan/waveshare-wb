@@ -1,3 +1,5 @@
+#include <mbedtls/platform.h>
+#include <esp_heap_caps.h>
 #include <Arduino.h>
 #include <Preferences.h>
 #include <esp_heap_caps.h>
@@ -15,6 +17,8 @@
 #include "touch_policy.h"
 #include "widget_bsp.h"
 #include "power_bsp.h"
+#include "electric_demo.h"
+#include "honeycomb.h"
 
 LV_FONT_DECLARE(media_font_18);
 
@@ -50,7 +54,7 @@ static void hello(bool wifi = false)
 {
   cJSON *root = cJSON_CreateObject();
   cJSON_AddStringToObject(root,"type","hello"); cJSON_AddNumberToObject(root,"version",1);
-  cJSON_AddStringToObject(root,"firmware","MediaKnob-0.10.8");
+  cJSON_AddStringToObject(root,"firmware","MediaKnob-0.18.0");
   cJSON_AddNumberToObject(root,"brightness",displayBrightness); powerAddState(root);
   char *message = cJSON_PrintUnformatted(root);
   if (message) { if (wifi) networkSend(message); else Serial.println(message); cJSON_free(message); }
@@ -76,6 +80,7 @@ static void showMenu(bool visible)
 static void dispatchSwipe(TouchPolicy::Swipe direction)
 {
   if (direction == TouchPolicy::Swipe::Down && menuOpen) { showMenu(false); powerHaptic(); return; }
+  if (direction == TouchPolicy::Swipe::Down) { electricDemoOpenOverview(); return; }
   if (widgetSwipe(direction)) { powerHaptic(); if (menuOpen) showMenu(false); return; }
   if (direction == TouchPolicy::Swipe::Up) { if (!menuOpen) powerHaptic(); showMenu(true); return; }
   if (!online || selectionPending) return;
@@ -109,11 +114,21 @@ static void trackTouch(lv_event_t *event)
   if (menuOpen) menuLastUsed = millis();
 }
 
+static void mediaGesture(const char *action)
+{
+  if (!strcmp(action,"none"))return;
+  if (strcmp(action,"mute")){sendCommand(action);return;}
+  if (!online || !mixerAvailable)return;
+  powerHaptic();
+  char command[120]; snprintf(command,sizeof(command),"{\"type\":\"mixer_mute\",\"target\":\"%s\"}",mixerTarget);
+  if(stateFromWifi)networkSend(command);else Serial.println(command);
+}
 static void onCenter(lv_event_t *event)
 {
   if (touchMoved) return;
   if (!widgetMediaActive())
   {
+    if (lv_event_get_code(event) == LV_EVENT_LONG_PRESSED && widgetHold()) powerHaptic();
     if (lv_event_get_code(event) == LV_EVENT_SHORT_CLICKED && TouchPolicy::tap(touchMoved, (uint32_t)(millis() - touchStarted))) { widgetTap(); powerHaptic(); }
     return;
   }
@@ -122,14 +137,9 @@ static void onCenter(lv_event_t *event)
   {
     if (!TouchPolicy::tap(touchMoved, (uint32_t)(millis() - touchStarted))) return;
     if (menuOpen) { showMenu(false); powerHaptic(); }
-    else sendCommand("play_pause");
+    else mediaGesture(widgetMediaCard()->mediaTap);
   }
-  if (lv_event_get_code(event) == LV_EVENT_LONG_PRESSED && online && mixerAvailable)
-  {
-    powerHaptic();
-    char command[120]; snprintf(command, sizeof(command), "{\"type\":\"mixer_mute\",\"target\":\"%s\"}", mixerTarget);
-    if (stateFromWifi) networkSend(command); else Serial.println(command);
-  }
+  if (lv_event_get_code(event) == LV_EVENT_LONG_PRESSED) mediaGesture(widgetMediaCard()->mediaHold);
 }
 
 static void onTrack(lv_event_t *event)
@@ -366,6 +376,7 @@ static void processLine(const char *line, bool fromWifi = false)
   const char *type = stringValue(root, "type", "");
   const auto *version = cJSON_GetObjectItemCaseSensitive(root, "version");
   if (!cJSON_IsNumber(version) || version->valuedouble != 1) { cJSON_Delete(root); return; }
+  if (electricDemoReceive(root)) { cJSON_Delete(root); return; }
   if (!fromWifi && networkHandleUsb(root)) { cJSON_Delete(root); return; }
   int powerCommand = powerReceive(root);
   if (powerCommand)
@@ -412,6 +423,11 @@ static void processLine(const char *line, bool fromWifi = false)
     const auto *volume = cJSON_GetObjectItemCaseSensitive(root, "volume");
     currentVolume = cJSON_IsNumber(volume) ? constrain(volume->valueint, 0, 100) : -1;
     muted = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "muted"));
+    auto rgb=[&](const char *key,uint32_t fallback){
+      auto *field=cJSON_GetObjectItemCaseSensitive(root,key);
+      return cJSON_IsNumber(field)&&field->valuedouble==field->valueint&&field->valueint>=0&&field->valueint<=0xFFFFFF ? (uint32_t)field->valueint : fallback;
+    };
+    mediaViewColors(rgb("volumeColor",0x3B82F6),rgb("muteColor",0xE87987));
     mediaViewVolume(mixerTarget, currentVolume, muted);
     if (currentVolume >= 0) lv_label_set_text_fmt(volumeLabel, "%d%%", currentVolume);
     else lv_label_set_text(volumeLabel, "--");
@@ -438,7 +454,7 @@ static void processLine(const char *line, bool fromWifi = false)
   }
   if (strcmp(type, "ping") == 0)
   {
-    char response[350]; snprintf(response, sizeof(response), "{\"type\":\"pong\",\"version\":1,\"firmware\":\"MediaKnob-0.10.8\",\"online\":%s,\"volume\":%d,\"uptime\":%lu,\"mixerId\":\"%s\",\"iconHash\":\"%s\"}", online ? "true" : "false", currentVolume, (unsigned long)millis(), mixerTarget, iconCurrentHash());
+    char response[350]; snprintf(response, sizeof(response), "{\"type\":\"pong\",\"version\":1,\"firmware\":\"MediaKnob-0.18.0\",\"online\":%s,\"volume\":%d,\"uptime\":%lu,\"mixerId\":\"%s\",\"iconHash\":\"%s\"}", online ? "true" : "false", currentVolume, (unsigned long)millis(), mixerTarget, iconCurrentHash());
     if (fromWifi) networkSend(response); else Serial.println(response);
   }
   cJSON_Delete(root);
@@ -464,8 +480,17 @@ static void readSerial()
   }
 }
 
+// TLS records and certificate buffers share PSRAM with the UI caches.
+// Keep small crypto allocations internal and reserve internal RAM for Wi-Fi/DMA.
+static void *cryptoCalloc(size_t count,size_t bytes)
+{
+  if(count && bytes>SIZE_MAX/count)return nullptr;
+  if(count*bytes>=512)return heap_caps_calloc(count,bytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+  return heap_caps_calloc_prefer(count,bytes,2,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+}
 void setup()
 {
+  mbedtls_platform_set_calloc_free(cryptoCalloc,heap_caps_free);
   // Hardware USB is bursty: a Unicode metadata frame can be much larger than
   // the Arduino default 256-byte queue even though the nominal baud is 115200.
   if (Serial.setRxBufferSize(8192) < 8192) abort();
@@ -474,23 +499,36 @@ void setup()
   Touch_Init();
   lcd_lvgl_Init();
   createUi();
+  networkBegin();
   widgetBegin();
   displaySettings.begin("display", false);
   displayBrightness = constrain(displaySettings.getUChar("brightness", 78), 1, 100);
   lcd_bl_pwm_bsp_init((displayBrightness * 255 + 50) / 100);
   powerBegin(displayBrightness);
-  networkBegin();
   knob_config_t config = { .gpio_encoder_a = 8, .gpio_encoder_b = 7 };
   knob = iot_knob_create(&config);
   assert(knob);
   hello();
+  electricDemoBegin();
 }
 
 void loop()
 {
+  if(electricDemoActive()){
+    readSerial();networkLoop();widgetLoop();
+    lcd_poll_drag_touch();
+    int demoDelta=iot_knob_take_delta(knob);if(demoDelta&&!powerKnobInput())demoDelta=0;
+    if(demoDelta)powerHaptic();electricDemoLoop(demoDelta);
+    powerLoop(networkApActive()||networkOtaActive());lv_timer_handler();
+    if(powerTakeChanged()){hello();hello(true);}delay(honeycombAnimating()?1:5);return;
+  }
+  electricDemoLoop(0);
   if (menuOpen && (uint32_t)(millis() - menuLastUsed) > 6000) showMenu(false);
   readSerial();
   networkLoop();
+  // Communications may switch screens synchronously. Leave encoder pulses
+  // queued for the new route rather than commanding the now-hidden device.
+  if(electricDemoActive()){powerLoop(networkApActive()||networkOtaActive());lv_timer_handler();delay(5);return;}
   widgetLoop();
   if (hasState && (uint32_t)(millis() - lastState) > 5000 && online)
   {
@@ -510,7 +548,7 @@ void loop()
   int combined = iot_knob_take_delta(knob) * 2;
   bool hadKnob = combined != 0;
   if (hadKnob && !powerKnobInput()) combined = 0;
-  if (combined != 0) powerHaptic();
+  if (combined != 0 && widgetRotationEnabled()) powerHaptic();
   if (selectionPending && (uint32_t)(millis() - selectionStarted) > 3000) selectionPending = false;
   if (combined != 0 && widgetRotate(combined)) combined = 0;
   if (online && mixerAvailable && !selectionPending && combined != 0)
@@ -547,6 +585,7 @@ void companionReceiveNetworkLine(const char *line) { processLine(line, true); }
 
 void companionUiDiagnostics(cJSON *root)
 {
+  electricDemoDiagnostics(root);
   widgetDiagnostics(root);
   mediaViewDiagnostics(root);
   powerDiagnostics(root);

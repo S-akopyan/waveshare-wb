@@ -1,10 +1,14 @@
 #include "widget_bsp.h"
 #include "widget_mqtt.h"
+#include "widget_alice.h"
 #include "widget_codec.h"
 #include "widget_pending.h"
 #include "power_bsp.h"
+#include "ui_motion.h"
+#include "widget_icons.h"
 #include "network_bsp.h"
 #include <Preferences.h>
+#include <esp_heap_caps.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/sha256.h>
 #include <math.h>
@@ -12,19 +16,22 @@
 LV_FONT_DECLARE(media_font_18);
 static const size_t ProfileLimit = 12288;
 static Preferences store;
-static WidgetProfile profile;
+static WidgetProfile *profile;
 static char profileHash[17] = "";
 static char *profileJson;
 static uint32_t generation = 1;
 static bool available[48], brokerConnected, profilePersisted, codecVerified;
 static double values[48];
 static WidgetPendingTarget pendingTargets[48];
+static int8_t toggleStates[48];
 static int activeCard = -1, groupCard = -1, selection;
 static int entries[49], entryCount;
 static bool launcherOpen;
 static lv_obj_t *overlay, *content, *heading, *caption, *readout, *hint, *symbol, *leafArc;
-static constexpr int SymbolSize = 200, GlyphScale = 2;
-static lv_point_t scaledPoints[2][16];
+static constexpr int SymbolSize = 200, GlyphScale = 2, SymbolBorder = 1;
+static constexpr int GlyphCanvasSize = SymbolSize - 2 * SymbolBorder;
+static lv_point_t scaledPoints[8][20];
+static const char *lightVisualState = "category";
 static int glyphStrokeSlot, glyphOffsetX, glyphOffsetY;
 static char *transferBytes;
 static size_t transferSize, transferred;
@@ -77,6 +84,53 @@ static bool identifier(const char *s, bool empty = false)
                           (*s >= '0' && *s <= '9') || *s == '_' || *s == '-')) return false;
   return true;
 }
+static bool aliceIdentifier(const char *s, size_t limit, bool empty = false)
+{
+  return s && (*s || empty) && strlen(s) <= limit &&
+         strspn(s, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") == strlen(s);
+}
+static bool parseAliceCommand(const cJSON *command, AliceTapCommand &out)
+{
+  const char *type = text(command, "type"), *instance = text(command, "instance");
+  const auto *value = field(command, "value");
+  if (!cJSON_IsObject(command) || !type || !aliceIdentifier(instance, 32)) return false;
+  bool valid = false;
+  if (!strcmp(type, "on_off")) valid = !strcmp(instance, "on") && cJSON_IsBool(value);
+  else if (!strcmp(type, "toggle")) valid = cJSON_IsBool(value);
+  else if (!strcmp(type, "range")) valid = cJSON_IsNumber(value) && isfinite(value->valuedouble);
+  else if (!strcmp(type, "mode")) valid = cJSON_IsString(value) && aliceIdentifier(value->valuestring, 64);
+  else if (!strcmp(type, "color_setting")) {
+    if (!strcmp(instance, "scene")) valid = cJSON_IsString(value) && aliceIdentifier(value->valuestring, 64);
+    else if (!strcmp(instance, "hsv")) {
+      auto component = [&](const char *key, double maximum) {
+        const auto *n = field(value, key);
+        return cJSON_IsNumber(n) && n->valuedouble >= 0 && n->valuedouble <= maximum;
+      };
+      valid = cJSON_IsObject(value) && cJSON_GetArraySize(value) == 3 &&
+              component("h", 360) && component("s", 100) && component("v", 100);
+    } else if (cJSON_IsNumber(value) && isfinite(value->valuedouble) && trunc(value->valuedouble) == value->valuedouble) {
+      valid = (!strcmp(instance, "rgb") && value->valuedouble >= 0 && value->valuedouble <= 16777215) ||
+              (!strcmp(instance, "temperature_k") && value->valuedouble > 0);
+    }
+  }
+  if (!valid || !cJSON_PrintPreallocated(const_cast<cJSON *>(value), out.valueJson, sizeof(out.valueJson), false)) return false;
+  strlcpy(out.type, type, sizeof(out.type));
+  strlcpy(out.instance, instance, sizeof(out.instance));
+  return true;
+}
+static bool parseAliceProperty(const cJSON *property, AliceProperty &out)
+{
+  const char *type = text(property, "type"), *instance = text(property, "instance");
+  const char *unit = optionalText(property, "unit", "");
+  const bool validInstance = instance && *instance && strlen(instance) <= 32 &&
+      strspn(instance, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.") == strlen(instance);
+  if (!cJSON_IsObject(property) || !type || (strcmp(type, "float") && strcmp(type, "event")) ||
+      !validInstance || !utf8(unit, 0, sizeof(out.unit)-1)) return false;
+  strlcpy(out.type, type, sizeof(out.type));
+  strlcpy(out.instance, instance, sizeof(out.instance));
+  strlcpy(out.unit, unit, sizeof(out.unit));
+  return true;
+}
 static int findCard(const WidgetProfile &p, const char *id)
 { for (int i = 0; i < p.count; i++) if (!strcmp(p.cards[i].id, id)) return i; return -1; }
 static bool number(const cJSON *root, const char *key, double fallback, double &result)
@@ -85,6 +139,80 @@ static bool number(const cJSON *root, const char *key, double fallback, double &
   if (!item) { result = fallback; return true; }
   if (!cJSON_IsNumber(item) || !isfinite(item->valuedouble)) return false;
   result = item->valuedouble; return true;
+}
+static bool percent(const cJSON *root, const char *key, double &result)
+{
+  return number(root, key, 0, result) && (!field(root, key) || (result >= 0.01 && result <= 100));
+}
+template <size_t N>
+static bool mqttText(const cJSON *root, const char *key, char (&destination)[N], const char *fallback, bool topic)
+{
+  const char *value = optionalText(root, key, fallback);
+  if (!utf8(value, 0, N - 1, false, !topic) || (topic && strpbrk(value, "+#"))) return false;
+  strlcpy(destination, value, N);
+  return true;
+}
+// Each pair of letters encodes a point on the 0..48 icon grid.
+static bool parseArt(const char *text, ImportedGlyph &art)
+{
+  if(!text)return false;
+  auto &g=art.glyph;
+  g.count=0;g.minX=g.minY=48;g.maxX=g.maxY=0;
+  while(*text){
+    if(g.count==8)return false;
+    int line=g.count++, n=0;
+    while(*text && *text!='.'){
+      if(n==20 || text[0]<'A'||text[0]>'q'||text[1]<'A'||text[1]>'q')return false;
+      uint8_t x=*text++-'A',y=*text++-'A';
+      art.coords[line][2*n]=x;art.coords[line][2*n+1]=y;n++;
+      g.minX=min(g.minX,x);g.maxX=max(g.maxX,x);
+      g.minY=min(g.minY,y);g.maxY=max(g.maxY,y);
+    }
+    if(n<2)return false;
+    art.lines[line].count=n;
+    if(*text && !*++text)return false;
+  }
+  return true;
+}
+static void bindArt(ImportedGlyph &art,const char *id)
+{
+  art.glyph.id=id;art.glyph.strokes=art.lines;
+  for(int i=0;i<art.glyph.count;i++)art.lines[i].points=art.coords[i];
+}
+static bool parseMqtt(const cJSON *root, WidgetCard &card)
+{
+  if (!root) return true;
+  if (!cJSON_IsObject(root) || card.kind == WidgetKind::Group || card.kind == WidgetKind::Media) return false;
+  auto &mqtt = card.mqtt;
+  mqtt.custom = true;
+  mqtt.commandState=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root,"commandState"));
+  const char *mode = optionalText(root, "tapMode", "none");
+  if (!mode) return false;
+  if (!strcmp(mode, "none")) mqtt.tap = WidgetTapMode::None;
+  else if (!strcmp(mode, "toggle")) mqtt.tap = WidgetTapMode::Toggle;
+  else if (!strcmp(mode, "action")) mqtt.tap = WidgetTapMode::Action;
+  else if (!strcmp(mode, "range")) mqtt.tap = WidgetTapMode::Range;
+  else return false;
+  if (!mqttText(root, "rangeState", mqtt.rangeState, "", true) ||
+      !mqttText(root, "rangeCommand", mqtt.rangeCommand, "", true) ||
+      !mqttText(root, "tapState", mqtt.tapState, "", true) ||
+      !mqttText(root, "onTopic", mqtt.onTopic, "", true) ||
+      !mqttText(root, "offTopic", mqtt.offTopic, "", true) ||
+      !mqttText(root, "holdTopic", mqtt.holdTopic, "", true) ||
+      !mqttText(root, "holdPayload", mqtt.holdPayload, "1", false) ||
+      !mqttText(root, "onPayload", mqtt.onPayload, "1", false) ||
+      !mqttText(root, "offPayload", mqtt.offPayload, "0", false) ||
+      !mqttText(root, "onState", mqtt.onState, "1", false) ||
+      !mqttText(root, "offState", mqtt.offState, "0", false) ||
+      !number(root, "quantum", 0, mqtt.quantum) || mqtt.quantum < 0 || mqtt.quantum > card.maximum - card.minimum)
+    return false;
+  const char *control=optionalText(root,"controlType","");
+  if(!control || (*control && strcmp(control,"switch") && strcmp(control,"range")))return false;
+  mqtt.switchOnly=!strcmp(control,"switch") || (!*control && mqtt.tap==WidgetTapMode::Toggle && !mqtt.rangeState[0] && !mqtt.rangeCommand[0]);
+  if(mqtt.switchOnly && mqtt.tap==WidgetTapMode::Range)return false;
+  if (!mqtt.switchOnly && mqtt.rangeCommand[0] && !mqtt.rangeState[0]) return false;
+  if ((mqtt.tap == WidgetTapMode::Toggle || mqtt.tap == WidgetTapMode::Action) && !mqtt.onTopic[0]) return false;
+  return mqtt.tap != WidgetTapMode::Toggle || mqtt.commandState || (mqtt.tapState[0] && strcmp(mqtt.onState, mqtt.offState));
 }
 static bool uniqueProperties(const cJSON *node)
 {
@@ -123,10 +251,16 @@ static bool validate(const char *json, size_t size, WidgetProfile &out)
     if (!cJSON_IsNumber(v) || v->valuedouble != 1) return false;
     const char *room = text(root, "room"), *start = text(root, "start");
     if (!utf8(room, 1, 48) || !identifier(start)) return false;
+    if (!percent(root, "encoderStepPercent", out.encoderStepPercent)) return false;
     strlcpy(out.room, room, sizeof(out.room)); strlcpy(out.start, start, sizeof(out.start));
     const auto *cards = field(root, "cards"), *broker = field(root, "broker");
     if (!cJSON_IsArray(cards) || cJSON_GetArraySize(cards) < 1 || cJSON_GetArraySize(cards) > 48 ||
         !cJSON_IsObject(broker)) return false;
+    const char *credential=optionalText(broker,"aliceCredential","");
+    if (!credential || strlen(credential)>1080 ||
+        (*credential && (strlen(credential)<58 || strlen(credential)%2 ||
+        strspn(credential,"0123456789ABCDEFabcdef")!=strlen(credential))))return false;
+    strlcpy(out.aliceCredential,credential,sizeof(out.aliceCredential));
     out.count = cJSON_GetArraySize(cards);
     for (int i = 0; i < out.count; i++)
     {
@@ -134,12 +268,29 @@ static bool validate(const char *json, size_t size, WidgetProfile &out)
       if (!cJSON_IsObject(item)) return false;
       const char *id = text(item, "id"), *parent = optionalText(item, "parent", ""), *name = optionalText(item, "name", "Мультимедиа"),
                  *kind = optionalText(item, "kind", "media"), *icon = optionalText(item, "icon", "music"), *device = optionalText(item, "device", ""),
-                 *control = optionalText(item, "control", ""), *unit = optionalText(item, "unit", "%");
+                 *control = optionalText(item, "control", ""), *unit = optionalText(item, "unit", "%"), *color = optionalText(item, "color", "");
       if (!identifier(id) || !identifier(parent, true) || !utf8(name, 1, 48) || !kind ||
           !identifier(icon) || !utf8(device, 0, 96, true) || !utf8(control, 0, 96, true) ||
           !utf8(unit, 0, 48) || (!!device[0] != !!control[0])) return false;
+      if (!color || (color[0] && (strlen(color) != 7 || color[0] != '#'))) return false;
+      if (color[0]) for (int c = 1; c <= 6; c++) if (!isxdigit((unsigned char)color[c])) return false;
+      if (!strncmp(icon, "i-", 2) && !widgetGlyphFind(icon)) return false;
       for (int j = 0; j < i; j++) if (!strcmp(out.cards[j].id, id)) return false;
       auto &card = out.cards[i];
+      const char *offIcon=optionalText(item,"offIcon","");
+      if(!offIcon || (*offIcon && !widgetGlyphFind(offIcon)) ||
+         !parseArt(optionalText(item,"artData",""),card.customArt) ||
+         !parseArt(optionalText(item,"offArtData",""),card.offArt))return false;
+      strlcpy(card.offIcon,offIcon,sizeof(card.offIcon));
+      const char *offColor = optionalText(item, "offColor", "#52525B");
+      if (!offColor || strlen(offColor)!=7 || offColor[0]!='#' || strspn(offColor+1,"0123456789abcdefABCDEF")!=6) return false;
+      card.customOffColor=cJSON_HasObjectItem(item,"offColor");
+      const char *tap=optionalText(item,"mediaTap","play_pause"), *hold=optionalText(item,"mediaHold","mute");
+      auto actionValid=[](const char *s){return s && (!strcmp(s,"play_pause") || !strcmp(s,"mute") || !strcmp(s,"previous") || !strcmp(s,"next") || !strcmp(s,"none"));};
+      if(!actionValid(tap)||!actionValid(hold))return false;
+      strlcpy(card.mediaTap,tap,sizeof(card.mediaTap));strlcpy(card.mediaHold,hold,sizeof(card.mediaHold));
+      card.offColor=strtoul(offColor+1,nullptr,16);
+      card.customColor = color[0] != 0; card.color = card.customColor ? strtoul(color + 1, nullptr, 16) : 0;
       if (!strcmp(kind, "group")) card.kind = WidgetKind::Group;
       else if (!strcmp(kind, "media")) card.kind = WidgetKind::Media;
       else if (!strcmp(kind, "light")) card.kind = WidgetKind::Light;
@@ -150,9 +301,34 @@ static bool validate(const char *json, size_t size, WidgetProfile &out)
       strlcpy(card.name, name, sizeof(card.name)); strlcpy(card.icon, icon, sizeof(card.icon));
       strlcpy(card.device, device, sizeof(card.device)); strlcpy(card.control, control, sizeof(card.control));
       strlcpy(card.unit, unit, sizeof(card.unit));
+      const auto *alice=field(item,"alice");
+      if(alice){
+        const char *deviceId=optionalText(alice,"deviceId",""), *range=optionalText(alice,"range","");
+        const char *scenario=optionalText(alice,"holdScenario","");
+        const auto *toggle=field(alice,"toggle");
+        if(!cJSON_IsObject(alice) || card.kind!=WidgetKind::Light || *device || *control || field(item,"mqtt") ||
+           !aliceIdentifier(deviceId,64) || !aliceIdentifier(range,32,true) || !aliceIdentifier(scenario,64,true) ||
+           (field(alice,"relative") && !cJSON_IsBool(field(alice,"relative"))) ||
+           (field(alice,"statusOnly") && !cJSON_IsBool(field(alice,"statusOnly"))) ||
+           (field(alice,"powerButton") && !cJSON_IsBool(field(alice,"powerButton"))) ||
+           (toggle && !cJSON_IsBool(toggle)))return false;
+        card.alice.toggle=cJSON_IsTrue(toggle);
+        card.alice.relative=cJSON_IsTrue(field(alice,"relative"));
+        card.alice.statusOnly=cJSON_IsTrue(field(alice,"statusOnly"));
+        card.alice.powerButton=cJSON_IsTrue(field(alice,"powerButton"));
+        const auto *command=field(alice,"tapCommand"), *property=field(alice,"property");
+        if((card.alice.relative && !*range) || (card.alice.powerButton && !card.alice.toggle))return false;
+        if(command && (card.alice.toggle || !parseAliceCommand(command,card.alice.tapCommand)))return false;
+        if(property && !parseAliceProperty(property,card.alice.property))return false;
+        if(!card.alice.toggle && !*range && !*scenario && !command && !property && !card.alice.statusOnly)return false;
+        strlcpy(card.alice.deviceId,deviceId,sizeof(card.alice.deviceId));strlcpy(card.alice.range,range,sizeof(card.alice.range));
+        strlcpy(card.alice.holdScenario,scenario,sizeof(card.alice.holdScenario));
+      }
+      memset(&card.mqtt, 0, sizeof(card.mqtt));
       if (!number(item, "min", 0, card.minimum) || !number(item, "max", 100, card.maximum) ||
           !number(item, "step", 1, card.step) || card.minimum >= card.maximum || card.step <= 0 ||
-          !isfinite(card.maximum - card.minimum) || card.step > card.maximum - card.minimum) return false;
+          !isfinite(card.maximum - card.minimum) || !percent(item, "stepPercent", card.stepPercent) ||
+          !parseMqtt(field(item, "mqtt"), card) || (!card.mqtt.custom && card.step > card.maximum - card.minimum)) return false;
     }
     if (findCard(out, start) < 0) return false;
     for (int i = 0; i < out.count; i++)
@@ -226,17 +402,25 @@ static char *restoreProfile(size_t &rawLength)
 static void buildEntries()
 {
   entryCount = 0;
-  if (groupCard >= 0) entries[entryCount++] = -1;
-  const char *parent = groupCard < 0 ? "" : profile.cards[groupCard].id;
-  for (int i = 0; i < profile.count; i++)
-    if (!strcmp(profile.cards[i].parent, parent)) entries[entryCount++] = i;
+  const char *parent = groupCard < 0 ? "" : profile->cards[groupCard].id;
+  for (int i = 0; i < profile->count; i++)
+    if (!strcmp(profile->cards[i].parent, parent)) entries[entryCount++] = i;
   selection = 0;
+}
+// A device selected inside a group is already a live control, not a preview
+// that needs a second tap. Keep activeCard as the browser's return target.
+static int controlCard()
+{
+  int index = launcherOpen ? (entryCount ? entries[selection] : -1) : activeCard;
+  if (index < 0 || index >= profile->count) return -1;
+  const auto kind = profile->cards[index].kind;
+  return kind == WidgetKind::Light || kind == WidgetKind::Climate || kind == WidgetKind::Scenario ? index : -1;
 }
 template <size_t Count>
 static void stroke(lv_obj_t *parent, const lv_point_t (&points)[Count])
 {
   static_assert(Count <= 16, "glyph point buffer capacity");
-  const int slot = glyphStrokeSlot++; if (slot >= 2) abort();
+  const int slot = glyphStrokeSlot++; if (slot >= 8) abort();
   for (size_t i = 0; i < Count; i++) scaledPoints[slot][i] = { (lv_coord_t)(points[i].x * GlyphScale + glyphOffsetX), (lv_coord_t)(points[i].y * GlyphScale + glyphOffsetY) };
   auto *line = lv_line_create(parent); lv_line_set_points(line, scaledPoints[slot], Count);
   lv_obj_set_style_line_color(line, lv_color_hex(0xFAFAFA), 0);
@@ -257,34 +441,144 @@ static lv_color_t cardColor(WidgetKind kind)
     : kind == WidgetKind::Scenario ? 0xDB2777 : kind == WidgetKind::Group ? 0x7C3AED : 0x2563EB;
   return lv_color_hex(color);
 }
-static void drawSymbol(WidgetKind kind, bool back = false)
+static lv_color_t cardTint(const WidgetCard &card)
+{ return card.customColor ? lv_color_hex(card.color) : cardColor(visualKind(card)); }
+static bool mediaMuted;
+void widgetMediaMuted(bool muted){mediaMuted=muted;}
+const WidgetCard *widgetMediaCard(){
+  return widgetMediaActive() ? &profile->cards[activeCard] : nullptr;
+}
+static void drawCatalogSymbol(const WidgetGlyph &glyph)
 {
+  lv_obj_clean(symbol); glyphStrokeSlot = 0;
+  const int scale = 3;
+  const int offsetX = (GlyphCanvasSize - (glyph.maxX - glyph.minX) * scale) / 2 - glyph.minX * scale;
+  const int offsetY = (GlyphCanvasSize - (glyph.maxY - glyph.minY) * scale) / 2 - glyph.minY * scale;
+  for (int s = 0; s < glyph.count; s++)
+  {
+    const auto &line = glyph.strokes[s];
+    for (int p = 0; p < line.count; p++) scaledPoints[s][p] = { (lv_coord_t)(offsetX + line.points[p * 2] * scale), (lv_coord_t)(offsetY + line.points[p * 2 + 1] * scale) };
+    auto *object = lv_line_create(symbol); lv_line_set_points(object, scaledPoints[s], line.count);
+    lv_obj_set_style_line_color(object, lv_color_hex(0xFAFAFA), 0); lv_obj_set_style_line_width(object, 7, 0);
+    lv_obj_set_style_line_rounded(object, true, 0); lv_obj_clear_flag(object, LV_OBJ_FLAG_CLICKABLE);
+  }
+}
+static void drawSymbol(WidgetKind kind, bool back = false, bool section = false)
+{
+  const auto glyphKind = section ? WidgetKind::Group : kind;
+  const bool lightingSection = section && kind == WidgetKind::Light;
   lv_obj_clean(symbol);
   glyphStrokeSlot = 0;
   int minX = 4, minY = 16, maxX = 76, maxY = 70;
   if (back) { minX = 24; minY = 16; maxX = 48; maxY = 64; }
-  else if (kind == WidgetKind::Light) { minX = 18; minY = 12; maxX = 62; maxY = 66; }
-  else if (kind == WidgetKind::Climate) { minX = 26; minY = 14; maxX = 54; maxY = 78; }
-  else if (kind == WidgetKind::Scenario) { minX = 18; minY = 6; maxX = 64; maxY = 76; }
-  else if (kind == WidgetKind::Media) { minX = 8; minY = 12; maxX = 62; maxY = 70; }
-  glyphOffsetX = (SymbolSize - (maxX - minX) * GlyphScale) / 2 - minX * GlyphScale;
-  glyphOffsetY = (SymbolSize - (maxY - minY) * GlyphScale) / 2 - minY * GlyphScale;
+  else if (lightingSection) { minX = 6; minY = 6; maxX = 74; maxY = 42; }
+  else if (glyphKind == WidgetKind::Light) { minX = 18; minY = 18; maxX = 62; maxY = 66; }
+  else if (glyphKind == WidgetKind::Climate) { minX = 26; minY = 14; maxX = 54; maxY = 78; }
+  else if (glyphKind == WidgetKind::Scenario) { minX = 18; minY = 6; maxX = 64; maxY = 76; }
+  else if (glyphKind == WidgetKind::Media) { minX = 8; minY = 12; maxX = 62; maxY = 70; }
+  glyphOffsetX = (GlyphCanvasSize - (maxX - minX) * GlyphScale) / 2 - minX * GlyphScale;
+  glyphOffsetY = (GlyphCanvasSize - (maxY - minY) * GlyphScale) / 2 - minY * GlyphScale;
   const auto color = back ? lv_color_hex(0x3F3F46) : cardColor(kind);
   lv_obj_set_style_bg_color(symbol, color, 0);
   lv_obj_set_style_bg_grad_color(symbol, lv_color_darken(color, LV_OPA_30), 0);
   static const lv_point_t folder[] = {{4,16},{26,16},{36,26},{76,26},{76,70},{4,70},{4,16}};
-  static const lv_point_t bulb[] = {{30,56},{18,40},{18,24},{30,12},{50,12},{62,24},{62,40},{50,56},{30,56},{30,66},{50,66}};
+  static const lv_point_t lampShade[] = {{18,40},{28,18},{52,18},{62,40},{18,40}};
+  static const lv_point_t lampStand[] = {{40,40},{40,66},{26,66},{54,66}};
+  static const lv_point_t sectionLeft[] = {{14,14},{14,28},{6,42},{22,42},{14,28}};
+  static const lv_point_t sectionMiddle[] = {{40,6},{40,20},{32,34},{48,34},{40,20}};
+  static const lv_point_t sectionRight[] = {{66,14},{66,28},{58,42},{74,42},{66,28}};
   static const lv_point_t climate[] = {{34,52},{34,14},{46,14},{46,52},{54,60},{54,70},{46,78},{34,78},{26,70},{26,60},{34,52}};
   static const lv_point_t scene[] = {{44,6},{18,44},{38,44},{32,76},{64,34},{44,34},{44,6}};
   static const lv_point_t music[] = {{24,62},{24,20},{62,12},{62,54},{54,62},{44,62},{44,54},{54,46},{62,46}};
   static const lv_point_t musicFoot[] = {{24,54},{14,54},{8,62},{8,70},{18,70},{24,62}};
   static const lv_point_t arrow[] = {{48,16},{24,40},{48,64}};
   if (back) stroke(symbol, arrow);
-  else if (kind == WidgetKind::Group) stroke(symbol, folder);
-  else if (kind == WidgetKind::Light) stroke(symbol, bulb);
-  else if (kind == WidgetKind::Climate) stroke(symbol, climate);
-  else if (kind == WidgetKind::Scenario) stroke(symbol, scene);
+  else if (lightingSection) { stroke(symbol, sectionLeft); stroke(symbol, sectionMiddle); stroke(symbol, sectionRight); }
+  else if (glyphKind == WidgetKind::Group) stroke(symbol, folder);
+  else if (glyphKind == WidgetKind::Light) { stroke(symbol, lampShade); stroke(symbol, lampStand); }
+  else if (glyphKind == WidgetKind::Climate) stroke(symbol, climate);
+  else if (glyphKind == WidgetKind::Scenario) stroke(symbol, scene);
   else { stroke(symbol, music); stroke(symbol, musicFoot); }
+}
+static bool numericReady(int index)
+{
+  const auto &card = profile->cards[index];
+  if(card.alice.deviceId[0])return !card.alice.relative && card.alice.range[0] && available[index];
+  return !card.mqtt.switchOnly && brokerConnected && available[index] && (card.mqtt.custom ? card.mqtt.rangeState[0] : card.kind != WidgetKind::Scenario);
+}
+static const char *visualState(int index)
+{
+  const auto &card=profile->cards[index];
+  if(card.kind==WidgetKind::Media)return mediaMuted ? "off" : "on";
+  if(card.kind==WidgetKind::Group) return "category";
+  if(card.alice.deviceId[0]){
+    if(card.alice.powerButton)return toggleStates[index]<0 ? "unavailable" : "category";
+    if(card.alice.relative && !card.alice.toggle)return available[index] ? "category" : "unavailable";
+    if(card.alice.toggle)return toggleStates[index]<0 ? "unavailable" : toggleStates[index] ? "on" : "off";
+    if(card.alice.range[0])return !available[index] ? "unavailable" : values[index]>card.minimum ? "on" : "off";
+    if(card.alice.tapCommand.type[0])return toggleStates[index]<0 ? "unavailable" : "category";
+    if(card.alice.property.type[0])return card.propertyReadout[0] ? "category" : "unavailable";
+    if(card.alice.statusOnly)return card.deviceOnline ? "category" : "unavailable";
+    return "category";
+  }
+  if(!brokerConnected) return "unavailable";
+  if(card.mqtt.tap==WidgetTapMode::Toggle)
+    return toggleStates[index]<0 ? "unavailable" : toggleStates[index] ? "on" : "off";
+  if((card.mqtt.custom && card.mqtt.rangeState[0]) ||
+     (!card.mqtt.custom && (card.kind==WidgetKind::Light || card.kind==WidgetKind::Climate)))
+    return !numericReady(index) ? "unavailable" : values[index]>card.minimum ? "on" : "off";
+  return "category";
+}
+static uint32_t stateColor(int index)
+{
+  const auto &card=profile->cards[index];
+  const char *state=visualState(index);
+  if(!strcmp(state,"unavailable"))return 0x3F3F46;
+  if(!strcmp(state,"off"))return card.offColor;
+  return lv_color_to32(cardTint(card))&0xFFFFFF;
+}
+static bool canAdjust(int index)
+{
+  const auto &card = profile->cards[index];
+  return numericReady(index) && (card.alice.range[0] || (card.mqtt.custom ? card.mqtt.rangeCommand[0] : card.device[0]));
+}
+static double displayedValue(int index)
+{
+  const auto &pending=pendingTargets[index];
+  return profile->cards[index].alice.range[0] && pending.active ? pending.target : values[index];
+}
+bool widgetOpeningArc(int index,int &value,lv_color_t &tint)
+{
+  if(index<0||index>=profile->count||!canAdjust(index))return false;
+  const auto &card=profile->cards[index];
+  if(card.kind==WidgetKind::Media||card.kind==WidgetKind::Group)return false;
+  value=(int)(constrain((displayedValue(index)-card.minimum)/(card.maximum-card.minimum),0.0,1.0)*100);
+  tint=lv_color_hex(stateColor(index));return true;
+}
+bool widgetRotationEnabled()
+{
+  int index=controlCard();
+  return index<0 || (profile->cards[index].alice.relative && available[index]) || canAdjust(index);
+}
+const WidgetGlyph *widgetCardGlyph(const WidgetCard &card)
+{
+  if(!strcmp(visualState(&card-profile->cards),"off")){
+    if(card.offArt.glyph.count)return &card.offArt.glyph;
+    if(card.offIcon[0])return widgetGlyphFind(card.offIcon);
+  }
+  if(card.customArt.glyph.count)return &card.customArt.glyph;
+  if (auto *glyph=widgetGlyphFind(card.icon)) return glyph;
+  auto kind=visualKind(card);
+  if(card.kind==WidgetKind::Group)return widgetGlyphFind(kind==WidgetKind::Light?"i-lights":"i-folder");
+  return widgetGlyphFind(kind==WidgetKind::Light?"i-desk-lamp":kind==WidgetKind::Media?"i-music":
+    kind==WidgetKind::Climate?"i-thermometer":kind==WidgetKind::Scenario?"i-scene":"i-home");
+}
+static void drawCardSymbol(const WidgetCard &card)
+{
+  drawCatalogSymbol(*widgetCardGlyph(card));
+  const auto color = cardTint(card);
+  lv_obj_set_style_bg_color(symbol, color, 0);
+  lv_obj_set_style_bg_grad_color(symbol, lv_color_darken(color, LV_OPA_30), 0);
 }
 static void renderContent()
 {
@@ -292,43 +586,61 @@ static void renderContent()
   if (!visible) { lv_obj_add_flag(overlay, LV_OBJ_FLAG_HIDDEN); return; }
   lv_obj_clear_flag(overlay, LV_OBJ_FLAG_HIDDEN);
   lv_obj_move_foreground(overlay);
+  lv_obj_add_flag(heading, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(hint, LV_OBJ_FLAG_HIDDEN);
   lv_label_set_text(hint, "");
-  lv_label_set_text(heading, launcherOpen ? (groupCard < 0 ? profile.room : profile.cards[groupCard].name) : profile.room);
   int cardIndex = launcherOpen ? (entryCount ? entries[selection] : -2) : activeCard;
   if (cardIndex < 0)
   {
+    lightVisualState = "category";
     lv_label_set_text(caption, cardIndex == -1 ? "Назад" : "Пока пусто");
     lv_label_set_text(readout, "");
     drawSymbol(WidgetKind::Group, cardIndex == -1);
     lv_obj_add_flag(leafArc, LV_OBJ_FLAG_HIDDEN); return;
   }
-  const auto &card = profile.cards[cardIndex];
+  const auto &card = profile->cards[cardIndex];
   const auto styleKind = visualKind(card);
-  lv_label_set_text(caption, card.name); drawSymbol(styleKind);
-  if (launcherOpen)
+  lv_label_set_text(caption, card.name); drawCardSymbol(card);
+  const bool rangeReady = numericReady(cardIndex);
+  const bool toggleReady = (card.alice.toggle || (brokerConnected && card.mqtt.tap == WidgetTapMode::Toggle)) && toggleStates[cardIndex] >= 0;
+  const bool actionReady = brokerConnected && (card.mqtt.tap == WidgetTapMode::Action ||
+      (!card.mqtt.custom && card.kind == WidgetKind::Scenario && available[cardIndex]));
+  lightVisualState=visualState(cardIndex);
+  const auto tint=lv_color_hex(stateColor(cardIndex));
+  lv_obj_set_style_bg_color(symbol,tint,0);
+  lv_obj_set_style_bg_grad_color(symbol,lv_color_darken(tint,LV_OPA_30),0);
+  if (launcherOpen && controlCard() < 0)
   {
     lv_label_set_text_fmt(readout, "%d / %d", selection + 1, entryCount);
     lv_obj_add_flag(leafArc, LV_OBJ_FLAG_HIDDEN);
   }
   else
   {
-    bool ready = brokerConnected && available[cardIndex];
-    if (!ready) lv_label_set_text(readout, "Недоступно");
-    else if (card.kind == WidgetKind::Scenario) lv_label_set_text(readout, "Запустить");
-    else
+    if (card.alice.property.type[0])
+      lv_label_set_text(readout, card.propertyReadout[0] ? card.propertyReadout : "Недоступно");
+    else if (card.alice.statusOnly)
+      lv_label_set_text(readout, !card.statusKnown ? "Нет данных" : card.deviceOnline ? "В сети" : "Не в сети");
+    else if (rangeReady)
     {
       // LV_SPRINTF_USE_FLOAT is disabled. Passing a double to LVGL's formatter
       // would leave it unconsumed before %s and dereference an invalid pointer.
-      char valueText[96]; snprintf(valueText, sizeof(valueText), "%.1f %s", values[cardIndex], card.unit);
+      char valueText[96]; snprintf(valueText, sizeof(valueText), "%.1f %s", displayedValue(cardIndex), card.unit);
       lv_label_set_text(readout, valueText);
     }
-    if (card.kind == WidgetKind::Scenario || !ready) lv_obj_add_flag(leafArc, LV_OBJ_FLAG_HIDDEN);
+    else if(card.alice.relative && available[cardIndex])lv_label_set_text(readout,!strcmp(card.alice.range,"volume") ? "Громкость" : "Регулировка");
+    else if(card.alice.tapCommand.type[0])lv_label_set_text(readout,toggleStates[cardIndex]>=0 ? "Запустить" : "Недоступно");
+    else if(card.alice.powerButton && toggleReady)lv_label_set_text(readout,"Питание");
+    else if (toggleReady) lv_label_set_text(readout, toggleStates[cardIndex] ? "Включено" : "Выключено");
+    else if(card.alice.holdScenario[0] && !card.alice.toggle && !card.alice.range[0])lv_label_set_text(readout,"Удержание");
+    else if (actionReady) lv_label_set_text(readout, "Запустить");
+    else lv_label_set_text(readout, "Недоступно");
+    int arcLevel;lv_color_t arcTint;
+    if (!widgetOpeningArc(cardIndex,arcLevel,arcTint)) lv_obj_add_flag(leafArc, LV_OBJ_FLAG_HIDDEN);
     else
     {
       lv_obj_clear_flag(leafArc, LV_OBJ_FLAG_HIDDEN);
-      lv_obj_set_style_arc_color(leafArc, cardColor(styleKind), LV_PART_INDICATOR);
-      lv_arc_set_value(leafArc, (int)(constrain((values[cardIndex] - card.minimum) / (card.maximum - card.minimum), 0.0, 1.0) * 100));
+      lv_obj_set_style_arc_color(leafArc, arcTint, LV_PART_INDICATOR);
+      lv_arc_set_value(leafArc,arcLevel);
     }
   }
 }
@@ -340,7 +652,7 @@ static int transitionDirection = 1, transitionProgress = 255;
 static void transitionFrame(void *, int32_t value)
 {
   transitionProgress = value;
-  int offset = transitionDirection * 56 * (255 - value) / 255;
+  int offset = uiMotionOffset(transitionDirection, value);
   lv_obj_set_pos(overlay, 0, 0);
   lv_obj_set_pos(content, transitionVertical ? 0 : offset, transitionVertical ? offset : 0);
   lv_obj_set_style_bg_opa(overlay, transitionCrossfade ? value : LV_OPA_COVER, 0);
@@ -385,28 +697,30 @@ static void render(bool animate = false, int direction = 1, bool vertical = fals
   lv_anim_t animation; lv_anim_init(&animation); lv_anim_set_var(&animation, overlay);
   lv_anim_set_exec_cb(&animation, transitionFrame); lv_anim_set_ready_cb(&animation, transitionReady);
   lv_anim_set_values(&animation, visible ? 0 : 255, visible ? 255 : 0);
-  lv_anim_set_time(&animation, 280); lv_anim_set_path_cb(&animation, lv_anim_path_ease_in_out);
+  uiMotionConfigure(&animation);
   lv_anim_start(&animation);
 }
 static void navigateStart()
 {
   launcherOpen = false; groupCard = -1; selection = 0; activeCard = -1;
-  int start = findCard(profile, profile.start);
+  int start = findCard(*profile, profile->start);
   // A group startup has a sensible media/root return target if available.
-  for (int i = 0; i < profile.count; i++) if (profile.cards[i].kind != WidgetKind::Group) { activeCard = i; break; }
-  if (start >= 0 && profile.cards[start].kind == WidgetKind::Group)
+  for (int i = 0; i < profile->count; i++) if (profile->cards[i].kind != WidgetKind::Group) { activeCard = i; break; }
+  if (start >= 0 && profile->cards[start].kind == WidgetKind::Group)
   { groupCard = start; launcherOpen = true; buildEntries(); }
   else activeCard = start;
 }
 static void applyProfile(const WidgetProfile &next, char *json, const char *hash)
 {
   lv_anim_del(overlay, transitionFrame); transitionActive = false; transitionFrame(overlay, 255);
-  profile = next;
+  *profile = next;
+  for(int i=0;i<profile->count;i++){bindArt(profile->cards[i].customArt,"custom-on");bindArt(profile->cards[i].offArt,"custom-off");}
   if (profileJson) { memset(profileJson, 0, strlen(profileJson)); free(profileJson); }
   profileJson = json; strlcpy(profileHash, hash, sizeof(profileHash));
   generation++; memset(available, 0, sizeof(available));
+  memset(toggleStates, -1, sizeof(toggleStates));
   memset(pendingTargets, 0, sizeof(pendingTargets)); brokerConnected = false;
-  navigateStart(); widgetMqttConfigure(profile, generation); render();
+  navigateStart(); aliceConfigure(*profile,generation); widgetMqttConfigure(*profile, generation); render();
 }
 static lv_obj_t *makeLabel(int y, int width)
 {
@@ -417,6 +731,8 @@ static lv_obj_t *makeLabel(int y, int width)
 }
 void widgetBegin()
 {
+  profile = (WidgetProfile *)heap_caps_calloc(1, sizeof(WidgetProfile), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!profile) abort();
   overlay = lv_obj_create(lv_scr_act()); lv_obj_remove_style_all(overlay);
   lv_obj_set_size(overlay, 360, 360); lv_obj_set_pos(overlay, 0, 0);
   lv_obj_set_style_bg_color(overlay, lv_color_hex(0x09090B), 0); lv_obj_set_style_bg_opa(overlay, LV_OPA_COVER, 0);
@@ -437,9 +753,10 @@ void widgetBegin()
   lv_obj_set_style_radius(symbol, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_bg_opa(symbol, LV_OPA_COVER, 0);
   lv_obj_set_style_bg_grad_dir(symbol, LV_GRAD_DIR_VER, 0);
+  lv_obj_set_style_bg_dither_mode(symbol, LV_DITHER_ORDERED, 0);
   lv_obj_set_style_border_color(symbol, lv_color_hex(0xFAFAFA), 0);
   lv_obj_set_style_border_opa(symbol, LV_OPA_20, 0);
-  lv_obj_set_style_border_width(symbol, 1, 0);
+  lv_obj_set_style_border_width(symbol, SymbolBorder, 0);
   lv_obj_set_style_pad_all(symbol, 0, 0);
   lv_obj_clear_flag(symbol, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
   codecVerified = WidgetCodec::selfTest();
@@ -447,12 +764,13 @@ void widgetBegin()
   widgetMqttBegin(); store.begin("widgets", false);
   size_t length = 0;
   char *json = restoreProfile(length);
-  auto *loaded = (WidgetProfile *)calloc(1, sizeof(WidgetProfile)); if (!loaded) abort();
+  auto *loaded = (WidgetProfile *)heap_caps_calloc(1, sizeof(WidgetProfile), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); if (!loaded) abort();
   bool restored = json != nullptr;
   if (!restored || !validate(json, length, *loaded))
   {
     restored = false;
     if (json) { memset(json, 0, length); free(json); }
+    memset(loaded, 0, sizeof(*loaded));
     json = strdup(defaultJson); if (!json) abort(); length = strlen(json);
     if (!validate(json, length, *loaded)) abort();
   }
@@ -462,26 +780,52 @@ void widgetBegin()
   memset(loaded, 0, sizeof(*loaded)); free(loaded);
 }
 bool widgetMediaActive()
-{ return !launcherOpen && activeCard >= 0 && profile.cards[activeCard].kind == WidgetKind::Media; }
+{ return !launcherOpen && activeCard >= 0 && profile->cards[activeCard].kind == WidgetKind::Media; }
+int widgetOverviewCount(){return profile->count;}
+const WidgetCard *widgetOverviewCard(int index){return index>=0&&index<profile->count?&profile->cards[index]:nullptr;}
+uint32_t widgetOverviewGeneration(){return generation;}
+uint32_t widgetOverviewColor(int index){
+  if(index<0||index>=profile->count)return 0x3B82F6;
+  return stateColor(index);
+}
+bool widgetOverviewOpen(const char *id)
+{
+  int index=id?findCard(*profile,id):-1;if(index<0)return false;
+  if(profile->cards[index].kind==WidgetKind::Group){groupCard=index;launcherOpen=true;buildEntries();}
+  else{activeCard=index;launcherOpen=false;}
+  if(transitionActive)finishTransition();
+  render(false);return true;
+}
 static void openLauncher()
 {
-  launcherOpen = true; groupCard = activeCard < 0 || !profile.cards[activeCard].parent[0] ? -1 : findCard(profile, profile.cards[activeCard].parent);
+  int selected = activeCard;
+  launcherOpen = true; groupCard = -1;
+  if (activeCard >= 0 && profile->cards[activeCard].parent[0])
+  {
+    selected = findCard(*profile, profile->cards[activeCard].parent);
+    if (selected >= 0 && profile->cards[selected].parent[0]) groupCard = findCard(*profile, profile->cards[selected].parent);
+  }
   buildEntries();
-  for (int i = 0; i < entryCount; i++) if (entries[i] == activeCard) selection = i;
+  for (int i = 0; i < entryCount; i++) if (entries[i] == selected) selection = i;
 }
 static void back()
 {
   if (groupCard < 0) launcherOpen = activeCard < 0;
-  else { groupCard = profile.cards[groupCard].parent[0] ? findCard(profile, profile.cards[groupCard].parent) : -1; buildEntries(); }
+  else
+  {
+    int previous = groupCard;
+    groupCard = profile->cards[groupCard].parent[0] ? findCard(*profile, profile->cards[groupCard].parent) : -1; buildEntries();
+    for (int i = 0; i < entryCount; i++) if (entries[i] == previous) selection = i;
+  }
 }
 static int siblingCard(int current, int direction)
 {
-  if (current < 0 || current >= profile.count) return current;
-  const char *parent = profile.cards[current].parent;
-  for (int distance = 1; distance <= profile.count; distance++)
+  if (current < 0 || current >= profile->count) return current;
+  const char *parent = profile->cards[current].parent;
+  for (int distance = 1; distance <= profile->count; distance++)
   {
-    int candidate = ((current + direction * distance) % profile.count + profile.count) % profile.count;
-    if (profile.cards[candidate].kind != WidgetKind::Group && !strcmp(profile.cards[candidate].parent, parent)) return candidate;
+    int candidate = ((current + direction * distance) % profile->count + profile->count) % profile->count;
+    if (profile->cards[candidate].kind != WidgetKind::Group && !strcmp(profile->cards[candidate].parent, parent)) return candidate;
   }
   return current;
 }
@@ -489,7 +833,8 @@ bool widgetSwipe(TouchPolicy::Swipe direction)
 {
   if (launcherOpen)
   {
-    if (direction == TouchPolicy::Swipe::Down) { back(); render(true, widgetMediaActive() ? 1 : -1, true); return true; }
+    if (direction == TouchPolicy::Swipe::Down || direction == TouchPolicy::Swipe::Up)
+    { back(); render(true, direction == TouchPolicy::Swipe::Up ? -1 : widgetMediaActive() ? 1 : -1, true); return true; }
     else if (entryCount && (direction == TouchPolicy::Swipe::Left || direction == TouchPolicy::Swipe::Right))
       selection = (selection + (direction == TouchPolicy::Swipe::Left ? 1 : entryCount - 1)) % entryCount;
     render(true, direction == TouchPolicy::Swipe::Right ? -1 : 1); return true;
@@ -505,45 +850,101 @@ bool widgetSwipe(TouchPolicy::Swipe direction)
 }
 static bool queueTarget(int index, double target)
 {
-  if (!widgetMqttCommand(index, target, generation)) return false;
-  if (profile.cards[index].kind != WidgetKind::Scenario)
+  bool queued=profile->cards[index].alice.deviceId[0] ? aliceCommand(index,target,generation,WidgetMqttAction::Number) : widgetMqttCommand(index,target,generation);
+  if (!queued) return false;
+  if (profile->cards[index].kind != WidgetKind::Scenario || profile->cards[index].mqtt.custom)
     widgetPendingAccept(pendingTargets[index], target, millis());
+  if(profile->cards[index].alice.range[0] && index==controlCard()){
+    const auto &card=profile->cards[index];
+    lv_arc_set_value(leafArc,(int)(100*(target-card.minimum)/(card.maximum-card.minimum)));
+    char valueText[96];snprintf(valueText,sizeof(valueText),"%.1f %s",target,card.unit);
+    if(!card.alice.property.type[0] && !card.alice.statusOnly)lv_label_set_text(readout,valueText);
+  }
   return true;
 }
 static double commandBase(int index)
 { return widgetPendingBase(pendingTargets[index], values[index], millis()); }
+static double encoderStep(const WidgetCard &card)
+{
+  double percent = card.stepPercent > 0 ? card.stepPercent : profile->encoderStepPercent;
+  if (percent == 0 && card.mqtt.custom) percent = 2;
+  const double step = percent > 0 ? (card.maximum - card.minimum) * (percent / 100.0) : card.step;
+  return max(step, card.alice.range[0] ? card.step : card.mqtt.quantum);
+}
 static bool adjustTarget(int index, double steps)
 {
-  const auto &card = profile.cards[index];
-  return queueTarget(index, constrain(commandBase(index) + steps * card.step, card.minimum, card.maximum));
+  const auto &card = profile->cards[index];
+  if(card.alice.relative)return available[index] && steps!=0 && aliceCommand(index,round(steps)*card.step,generation,WidgetMqttAction::Number);
+  if (!canAdjust(index)) return false;
+  const double base = commandBase(index), quantum = card.alice.range[0] ? card.step : card.mqtt.quantum;
+  double target = base + steps * encoderStep(card);
+  if (quantum > 0 && target > card.minimum && target < card.maximum)
+    target = card.alice.range[0] ? card.minimum + round((target-card.minimum)/quantum)*quantum : round(target/quantum)*quantum;
+  target = constrain(target, card.minimum, card.maximum);
+  return target != base && queueTarget(index, target);
 }
 static bool activateTarget(int index)
 {
-  const auto &card = profile.cards[index];
+  const auto &card = profile->cards[index];
+  if(card.alice.deviceId[0]){
+    if(card.alice.tapCommand.type[0])return toggleStates[index]>=0 && aliceCommand(index,0,generation,WidgetMqttAction::FixedTap);
+    return card.alice.toggle && toggleStates[index]>=0 && aliceCommand(index,0,generation,toggleStates[index] ? WidgetMqttAction::Off : WidgetMqttAction::On);
+  }
+  if (!brokerConnected) return false;
+  if (card.mqtt.custom)
+  {
+    switch (card.mqtt.tap)
+    {
+      case WidgetTapMode::None: return false;
+      case WidgetTapMode::Action: return widgetMqttCommand(index, 0, generation, WidgetMqttAction::On);
+      case WidgetTapMode::Toggle:
+        if (toggleStates[index] < 0) return false;
+        return widgetMqttCommand(index, 0, generation, toggleStates[index] ? WidgetMqttAction::Off : WidgetMqttAction::On);
+      case WidgetTapMode::Range:
+        if (!canAdjust(index)) return false;
+        break;
+    }
+  }
+  else if (!available[index] || (card.kind != WidgetKind::Light && card.kind != WidgetKind::Scenario)) return false;
   double next = card.kind == WidgetKind::Scenario ? 1 : commandBase(index) > card.minimum ? card.minimum : card.maximum;
+  if (card.mqtt.custom) next = commandBase(index) > card.minimum ? card.minimum : card.maximum;
   return queueTarget(index, next);
+}
+bool widgetHold()
+{
+  const int index=controlCard();
+  if(index>=0 && profile->cards[index].alice.deviceId[0])return profile->cards[index].alice.holdScenario[0] && aliceCommand(index,0,generation,WidgetMqttAction::Hold);
+  return index>=0 && brokerConnected && profile->cards[index].mqtt.holdTopic[0] &&
+    widgetMqttCommand(index,0,generation,WidgetMqttAction::Hold);
 }
 bool widgetTap()
 {
+  int controlled = controlCard();
+  if (controlled >= 0)
+  {
+    activateTarget(controlled);
+    return true;
+  }
   if (launcherOpen)
   {
     if (!entryCount) return true;
     int selected = entries[selection];
     if (selected < 0) back();
-    else if (profile.cards[selected].kind == WidgetKind::Group) { groupCard = selected; buildEntries(); }
+    else if (profile->cards[selected].kind == WidgetKind::Group) { groupCard = selected; buildEntries(); }
     else { activeCard = selected; launcherOpen = false; }
     render(true, selected < 0 ? -1 : 1, true); return true;
   }
   if (widgetMediaActive()) return false;
-  if (activeCard < 0 || !brokerConnected || !available[activeCard]) return true;
-  const auto &card = profile.cards[activeCard];
-  if (card.kind == WidgetKind::Light)
-    activateTarget(activeCard);
-  else if (card.kind == WidgetKind::Scenario) activateTarget(activeCard);
   return true;
 }
 bool widgetRotate(int delta)
 {
+  int controlled = controlCard();
+  if (controlled >= 0)
+  {
+    adjustTarget(controlled, delta / 2.0);
+    return true;
+  }
   if (launcherOpen)
   {
     int steps = delta / 2;
@@ -551,12 +952,6 @@ bool widgetRotate(int delta)
     render(true, steps < 0 ? -1 : 1); return true;
   }
   if (widgetMediaActive()) return false;
-  if (activeCard < 0 || !brokerConnected || !available[activeCard]) return true;
-  const auto &card = profile.cards[activeCard];
-  if (card.kind == WidgetKind::Light || card.kind == WidgetKind::Climate)
-  {
-    adjustTarget(activeCard, delta / 2.0);
-  }
   return true;
 }
 static void discardTransfer()
@@ -584,20 +979,18 @@ bool widgetReceive(cJSON *message, bool wifi)
   const char *type = text(message, "type");
   if (type && (!strcmp(type, "widget_open") || !strcmp(type, "widget_delta") || !strcmp(type, "widget_activate")))
   {
-    const char *id = text(message, "card"); int index = id ? findCard(profile, id) : -1;
+    const char *id = text(message, "card"); int index = id ? findCard(*profile, id) : -1;
     const char *result = "invalid";
     if (index >= 0 && !strcmp(type, "widget_open"))
     {
-      if (profile.cards[index].kind == WidgetKind::Group)
+      if (profile->cards[index].kind == WidgetKind::Group)
       { groupCard = index; launcherOpen = true; buildEntries(); }
       else { activeCard = index; launcherOpen = false; }
       render(true, widgetMediaActive() ? 1 : -1, true); result = "opened";
     }
-    else if (index >= 0 && index == activeCard && !launcherOpen && !widgetMediaActive())
+    else if (index >= 0 && index == controlCard() && !widgetMediaActive())
     {
-      const auto &card = profile.cards[index];
-      if (!brokerConnected || !available[index]) result = "unavailable";
-      else if (!strcmp(type, "widget_delta") && (card.kind == WidgetKind::Light || card.kind == WidgetKind::Climate))
+      if (!strcmp(type, "widget_delta"))
       {
         const auto *delta = field(message, "delta");
         if (cJSON_IsNumber(delta) && isfinite(delta->valuedouble) && floor(delta->valuedouble) == delta->valuedouble &&
@@ -606,7 +999,7 @@ bool widgetReceive(cJSON *message, bool wifi)
           result = adjustTarget(index, delta->valuedouble) ? "queued" : "unavailable";
         }
       }
-      else if (!strcmp(type, "widget_activate") && (card.kind == WidgetKind::Light || card.kind == WidgetKind::Scenario))
+      else if (!strcmp(type, "widget_activate"))
       {
         result = activateTarget(index) ? "queued" : "unavailable";
       }
@@ -645,7 +1038,7 @@ bool widgetReceive(cJSON *message, bool wifi)
   }
   char actual[17]; hashBytes(transferBytes, transferred, actual);
   if (transferred != transferSize || strcasecmp(actual, transferHash)) error = "Incomplete profile or hash mismatch";
-  auto *candidate = error ? nullptr : (WidgetProfile *)calloc(1, sizeof(WidgetProfile));
+  auto *candidate = error ? nullptr : (WidgetProfile *)heap_caps_calloc(1, sizeof(WidgetProfile), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!error && !candidate) error = "Profile memory unavailable";
   if (!error && !validate(transferBytes, transferSize, *candidate)) error = "Invalid profile";
   const bool unchanged = !strcmp(actual, profileHash);
@@ -668,21 +1061,46 @@ void widgetLoop()
   if (transitionActive && (powerDisplaySleeping() || networkOtaActive())) finishTransition();
   if (transferBytes && (uint32_t)(millis() - transferAt) > 15000)
   { reply(transferWifi, "profile_error", transferHash, transferId, "Profile transfer timed out"); discardTransfer(); }
-  for (int i = 0; i < profile.count; i++) widgetPendingBase(pendingTargets[i], values[i], millis());
-  WidgetMqttEvent event; bool changed = false;
-  for (int budget = 0; budget < 16 && widgetMqttPoll(event); budget++)
+  bool changed=false;
+  int focused=controlCard();
+  for(int i=0;i<profile->count;i++){
+    bool pending=pendingTargets[i].active;
+    widgetPendingBase(pendingTargets[i],values[i],millis());
+    if(i==focused && profile->cards[i].alice.range[0] && pending && !pendingTargets[i].active)changed=true;
+  }
+  aliceFocus(focused>=0 && profile->cards[focused].alice.deviceId[0] ? focused : -1);
+  for (int budget = 0; budget < 16; budget++)
   {
+    AliceEvent event{};
+    if (!alicePoll(event) && !widgetMqttPoll(event)) break;
     if (event.generation != generation) continue;
-    if (event.index < 0)
+    if(event.status && event.index >= 0 && event.index < profile->count) {
+      auto &card = profile->cards[event.index];
+      card.statusKnown = event.available;
+      card.deviceOnline = event.available && event.value != 0;
+    }
+    else if(event.property && event.index >= 0 && event.index < profile->count) {
+      auto &card = profile->cards[event.index];
+      strlcpy(card.propertyReadout,event.readout,sizeof(card.propertyReadout));
+    }
+    else if (event.index < 0)
     {
       brokerConnected = event.available;
+      if(brokerConnected)for(int j=0;j<profile->count;j++)
+        if(profile->cards[j].mqtt.commandState && toggleStates[j]<0)toggleStates[j]=0;
       if (!event.available)
-      { memset(available, 0, sizeof(available)); memset(pendingTargets, 0, sizeof(pendingTargets)); }
+      for(int j=0;j<profile->count;j++){
+        if(profile->cards[j].alice.deviceId[0])continue;
+        available[j]=false;pendingTargets[j].active=false;
+        if(!profile->cards[j].mqtt.commandState)toggleStates[j]=-1;
+      }
     }
-    else if (event.index < profile.count)
+    else if (event.index < profile->count && event.toggle)
+      toggleStates[event.index] = event.available ? (int8_t)event.value : -1;
+    else if (event.index < profile->count)
     {
       available[event.index] = event.available; values[event.index] = event.value;
-      if (event.available) widgetPendingConfirm(pendingTargets[event.index], event.value, profile.cards[event.index].step);
+      if (event.available) widgetPendingConfirm(pendingTargets[event.index], event.value, encoderStep(profile->cards[event.index]));
       else pendingTargets[event.index].active = false;
     }
     changed = true;
@@ -691,11 +1109,26 @@ void widgetLoop()
 }
 void widgetDiagnostics(cJSON *root)
 {
-  cJSON_AddStringToObject(root, "profileHash", profileHash); cJSON_AddStringToObject(root, "profileRoom", profile.room);
-  cJSON_AddStringToObject(root, "profileStart", profile.start);
-  cJSON_AddStringToObject(root, "currentCard", launcherOpen && groupCard >= 0 ? profile.cards[groupCard].id : activeCard < 0 ? "" : profile.cards[activeCard].id);
-  cJSON_AddStringToObject(root, "launcherGroup", groupCard < 0 ? "" : profile.cards[groupCard].id);
-  cJSON_AddStringToObject(root, "selectedCard", launcherOpen && entryCount && entries[selection] >= 0 ? profile.cards[entries[selection]].id : "");
+  aliceDiagnostics(root);
+  cJSON_AddStringToObject(root, "profileHash", profileHash); cJSON_AddStringToObject(root, "profileRoom", profile->room);
+  cJSON_AddStringToObject(root, "profileStart", profile->start);
+  cJSON_AddStringToObject(root, "currentCard", launcherOpen && groupCard >= 0 ? profile->cards[groupCard].id : activeCard < 0 ? "" : profile->cards[activeCard].id);
+  cJSON_AddStringToObject(root, "launcherGroup", groupCard < 0 ? "" : profile->cards[groupCard].id);
+  cJSON_AddStringToObject(root, "selectedCard", launcherOpen && entryCount && entries[selection] >= 0 ? profile->cards[entries[selection]].id : "");
+  cJSON_AddBoolToObject(root,"deviceArcVisible",!widgetMediaActive()&&!lv_obj_has_flag(leafArc,LV_OBJ_FLAG_HIDDEN));
+  int controlled = controlCard();
+  cJSON_AddStringToObject(root, "controllableCard", controlled >= 0 ? profile->cards[controlled].id : "");
+  cJSON_AddNumberToObject(root, "entryCount", entryCount);
+  cJSON_AddNumberToObject(root, "entryIndex", selection);
+  cJSON_AddStringToObject(root, "lightVisualState", lightVisualState);
+  cJSON_AddBoolToObject(root, "topHeadingVisible", !lv_obj_has_flag(heading, LV_OBJ_FLAG_HIDDEN));
+  int visual = launcherOpen ? (entryCount ? entries[selection] : -1) : activeCard;
+  if (visual >= 0) {
+    cJSON_AddStringToObject(root,"displayedGlyph",widgetCardGlyph(profile->cards[visual])->id);
+    cJSON_AddStringToObject(root, "displayedCardIcon", profile->cards[visual].icon);
+    cJSON_AddNumberToObject(root, "displayedCardColor", lv_color_to32(cardTint(profile->cards[visual])) & 0xFFFFFF);
+  }
+  cJSON_AddNumberToObject(root, "iconPackCount", sizeof(widgetGlyphs) / sizeof(widgetGlyphs[0]));
   lv_mem_monitor_t memory; lv_mem_monitor(&memory);
   cJSON_AddNumberToObject(root, "lvglFree", memory.free_size);
   cJSON_AddNumberToObject(root, "lvglFragmentation", memory.frag_pct);
@@ -705,13 +1138,18 @@ void widgetDiagnostics(cJSON *root)
   cJSON_AddBoolToObject(root, "transitionCrossfade", transitionCrossfade);
   cJSON_AddBoolToObject(root, "profileCodecVerified", codecVerified);
   cJSON_AddBoolToObject(root, "launcherOpen", launcherOpen); cJSON_AddBoolToObject(root, "brokerConnected", brokerConnected);
-  if (activeCard >= 0 && brokerConnected && available[activeCard]) cJSON_AddNumberToObject(root, "currentValue", values[activeCard]);
+  if (controlled >= 0 && (profile->cards[controlled].alice.deviceId[0] || brokerConnected) && available[controlled]) cJSON_AddNumberToObject(root, "currentValue", values[controlled]);
+  if (controlled >= 0 && !profile->cards[controlled].alice.tapCommand.type[0] && (profile->cards[controlled].alice.deviceId[0] || brokerConnected) && toggleStates[controlled] >= 0) cJSON_AddBoolToObject(root, "currentSwitch", toggleStates[controlled]);
+  if (controlled >= 0 && profile->cards[controlled].alice.property.type[0])
+    cJSON_AddStringToObject(root,"currentProperty",profile->cards[controlled].propertyReadout);
+  if (controlled >= 0 && profile->cards[controlled].alice.statusOnly && profile->cards[controlled].statusKnown)
+    cJSON_AddBoolToObject(root,"currentOnline",profile->cards[controlled].deviceOnline);
 }
 char *widgetSafeProfile()
 {
   if (!profileJson) return nullptr;
   cJSON *root = cJSON_Parse(profileJson); if (!root) return nullptr;
   auto *broker = cJSON_GetObjectItemCaseSensitive(root, "broker");
-  if (broker) cJSON_DeleteItemFromObjectCaseSensitive(broker, "password");
+  if (broker) {cJSON_DeleteItemFromObjectCaseSensitive(broker,"password"); cJSON_DeleteItemFromObjectCaseSensitive(broker,"aliceCredential");}
   char *json = cJSON_PrintUnformatted(root); cJSON_Delete(root); return json;
 }

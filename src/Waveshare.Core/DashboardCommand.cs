@@ -27,7 +27,13 @@ public sealed record DashboardCommand(string RequestId, string Action, string? T
             bool HostValid(string? host) => !string.IsNullOrWhiteSpace(host) && Uri.CheckHostName(host) != UriHostNameType.Unknown;
             switch (action)
             {
-                case "ready" or "refresh" or "disconnect" or "rescan" or "ota" or "profileSend" or "wake" or "hapticTest": return new(id, action);
+                case "aliceConnect":
+                    var clientId = Read("clientId", 32);
+                    return clientId is { Length: 32 } && clientId.All(Uri.IsHexDigit) ? new(id, action, Text: clientId) : null;
+                case "aliceCatalog" or "aliceDisconnect" or "ready" or "refresh" or "disconnect" or "rescan" or "ota" or "profileSend" or "wake" or "hapticTest": return new(id, action);
+                case "mediaColors":
+                    var colors = Read("colors", 12);
+                    return colors is { Length: 12 } && colors.All(Uri.IsHexDigit) ? new(id, action, Text: colors) : null;
                 case "deviceSettings":
                     return root.TryGetProperty("sleepSeconds", out var sleep) && sleep.ValueKind == JsonValueKind.Number && sleep.TryGetInt32(out var seconds) && seconds is 0 or 15 or 30 or 60 or 120 or 300 &&
                         root.TryGetProperty("hapticsEnabled", out var haptics) && haptics.ValueKind is JsonValueKind.True or JsonValueKind.False

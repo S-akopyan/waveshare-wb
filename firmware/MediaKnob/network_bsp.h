@@ -3,6 +3,7 @@
 #include <cJSON.h>
 
 void networkBegin();
+bool networkAliceKey(uint8_t key[32]);
 void networkLoop();
 bool networkHandleUsb(cJSON *root);
 bool networkSend(const char *line);

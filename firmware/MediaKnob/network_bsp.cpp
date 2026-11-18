@@ -1,3 +1,4 @@
+#include "honeycomb.h"
 #include "network_bsp.h"
 #include "icon_bsp.h"
 #include "widget_bsp.h"
@@ -19,6 +20,7 @@ static WebServer web(18790);
 static String pairKey, savedSsid, savedPassword, nonce, apName, apPassword;
 static bool authenticated = false, apActive = false, provisioning = false, wifiReported = false;
 static uint32_t authStarted = 0, wifiStarted = 0, rebootAt = 0, lastRetry = 0;
+static uint32_t wifiDisconnects;
 static uint32_t lastPeerMessage = 0;
 static char rx[4097];
 static size_t rxSize = 0;
@@ -45,6 +47,31 @@ static bool isHexKey(const String &key)
   return true;
 }
 
+// The HTTPS worker can read this copy while setup changes the pairing.
+static portMUX_TYPE keyLock=portMUX_INITIALIZER_UNLOCKED;
+static uint8_t aliceKey[32];
+static bool hasAliceKey;
+static void updateAliceKey()
+{
+  uint8_t decoded[32]={};
+  const bool valid=isHexKey(pairKey);
+  if(valid)for(int i=0;i<32;i++){
+    char pair[]={pairKey[2*i],pairKey[2*i+1],0};
+    decoded[i]=(uint8_t)strtoul(pair,nullptr,16);
+  }
+  portENTER_CRITICAL(&keyLock);
+  memcpy(aliceKey,decoded,sizeof(decoded));hasAliceKey=valid;
+  portEXIT_CRITICAL(&keyLock);
+  memset(decoded,0,sizeof(decoded));
+}
+bool networkAliceKey(uint8_t key[32])
+{
+  portENTER_CRITICAL(&keyLock);
+  bool valid=hasAliceKey;
+  memcpy(key,aliceKey,32);
+  portEXIT_CRITICAL(&keyLock);
+  return valid;
+}
 static void stopPeer()
 {
   authenticated = false; peer.stop(); rxSize = 0; dropping = false;
@@ -80,7 +107,7 @@ static bool saveNetwork(const String &ssid, const String &password, const String
   bool saved = serialized && preferences.putString("config", serialized) > 0;
   cJSON_free(serialized); cJSON_Delete(config);
   if (!saved) return false;
-  pairKey = key;
+  pairKey = key; updateAliceKey();
   beginStation(ssid, password);
   return true;
 }
@@ -122,10 +149,12 @@ static void setupWeb()
   {
     if (!authorizeHttp()) { web.send(401, "text/plain", "Unauthorized"); return; }
     cJSON *info = cJSON_CreateObject();
-    cJSON_AddStringToObject(info, "firmware", "MediaKnob-0.10.8");
+    cJSON_AddStringToObject(info, "firmware", "MediaKnob-0.18.0");
     cJSON_AddStringToObject(info, "deviceId", WiFi.macAddress().c_str());
     cJSON_AddStringToObject(info, "chip", "esp32s3");
     iconDiagnostics(info);
+    cJSON_AddNumberToObject(info,"wifiDisconnects",wifiDisconnects);
+    cJSON_AddNumberToObject(info,"wifiRssi",WiFi.RSSI());
     companionUiDiagnostics(info);
     cJSON_AddStringToObject(info, "runningPartition", esp_ota_get_running_partition()->label);
     const auto *partition = esp_ota_get_next_update_partition(NULL);
@@ -168,7 +197,23 @@ static void setupWeb()
     else if (upload.status == UPLOAD_FILE_ABORTED)
     { if (uploadStarted) Update.abort(); uploadStarted = uploadSuccess = false; }
   });
-  web.onNotFound([]() { web.send(404, "text/plain", "Not found"); });
+  web.on("/touch-trace/arm",HTTP_POST,[](){
+    if(!authorizeHttp()){web.send(401,"text/plain","Unauthorized");return;}
+    if(!honeycombArmTouchTrace()){web.send(409,"text/plain","Capture busy");return;}
+    web.send(200,"text/plain","Armed");
+  });
+  web.onNotFound([]() {
+    const String path=web.uri();
+    if(web.method()==HTTP_GET&&path.startsWith("/overview-trace/")){
+      if(!authorizeHttp()){web.send(401,"text/plain","Unauthorized");return;}
+      cJSON *trace=cJSON_CreateArray();
+      honeycombTracePage(trace,path.substring(16).toInt());
+      char *json=cJSON_PrintUnformatted(trace);
+      if(json)web.send(200,"application/json",json);
+      else web.send(503,"text/plain","Trace unavailable");
+      cJSON_free(json);cJSON_Delete(trace);return;
+    }
+    web.send(404, "text/plain", "Not found"); });
   web.begin();
 }
 
@@ -177,6 +222,7 @@ void networkBegin()
   preferences.begin("mediaknob", false);
   cJSON *config = cJSON_Parse(preferences.getString("config", "{}").c_str());
   if (config) { pairKey = field(config, "key"); savedSsid = field(config, "ssid"); savedPassword = field(config, "password"); cJSON_Delete(config); }
+  updateAliceKey();
   WiFi.mode(WIFI_STA); WiFi.setSleep(false);
   String suffix = WiFi.macAddress(); suffix.replace(":", ""); suffix = suffix.substring(8);
   apName = "MediaKnob-" + suffix;
@@ -237,7 +283,7 @@ static void tcpLine()
   cJSON *greeting = cJSON_CreateObject();
   cJSON_AddStringToObject(greeting,"type","hello"); cJSON_AddNumberToObject(greeting,"version",1);
   cJSON_AddBoolToObject(greeting,"authenticated",true); cJSON_AddStringToObject(greeting,"proof",deviceProof.c_str());
-  cJSON_AddStringToObject(greeting,"firmware","MediaKnob-0.10.8"); cJSON_AddNumberToObject(greeting,"brightness",powerBrightness());
+  cJSON_AddStringToObject(greeting,"firmware","MediaKnob-0.18.0"); cJSON_AddNumberToObject(greeting,"brightness",powerBrightness());
   powerAddState(greeting); char *greetingJson = cJSON_PrintUnformatted(greeting);
   if (greetingJson) { peer.println(greetingJson); cJSON_free(greetingJson); } cJSON_Delete(greeting);
   if (apActive && WiFi.status() == WL_CONNECTED) { WiFi.softAPdisconnect(true); apActive = false; }
@@ -262,7 +308,7 @@ void networkLoop()
   }
   else
   {
-    if (wifiReported) { wifiReported = false; stopPeer(); }
+    if (wifiReported) { wifiDisconnects++; wifiReported = false; stopPeer(); }
     if (!savedSsid.isEmpty() && (uint32_t)(millis() - lastRetry) > 30000) { WiFi.reconnect(); lastRetry = millis(); }
     if (!savedSsid.isEmpty() && (uint32_t)(millis() - wifiStarted) > 30000)
     {

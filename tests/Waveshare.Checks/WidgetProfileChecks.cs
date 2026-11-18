@@ -19,6 +19,41 @@ public static class WidgetProfileChecks
             catch (InvalidDataException e) { return e.Message.Length > 0; }
         }
         WidgetProfile With(params WidgetCard[] cards) => new("Кабинет", cards.FirstOrDefault()?.Id ?? "missing", cards);
+        WidgetProfile Cloud(AliceBinding alice) => With(new WidgetCard("cloud", Kind: "light", Alice: alice));
+        var sensor = new AliceBinding("sensor", Property: new("float", "temperature", "°C"));
+        check(WidgetProfile.DeserializeEnvelope(Cloud(sensor).SerializeEnvelope(new(""))).Profile.Cards.Single().Alice == sensor,
+            "read-only Alice sensors roundtrip without actions");
+        var command = new AliceTapCommand("color_setting", "hsv", JsonSerializer.SerializeToElement(new { h = 120, s = 80, v = 90 }));
+        var cloud = sensor with { TapCommand = command };
+        var restoredCommand = WidgetProfile.DeserializeEnvelope(Cloud(cloud).SerializeEnvelope(new(""))).Profile.Cards.Single().Alice!.TapCommand!;
+        check(restoredCommand.Value.GetProperty("h").GetInt32() == 120, "Alice HSV command stays a JSON object on the wire");
+        check(Rejects(() => Cloud(cloud with { Toggle = true }).Validate()), "one gesture cannot send two cloud commands");
+        check(Rejects(() => Cloud(sensor with { TapCommand = new("toggle", "mute", JsonSerializer.SerializeToElement("false")) }).Validate()),
+            "Yandex boolean commands reject string payloads");
+        Cloud(new("television", Range: "channel", Relative: true)).Validate();
+        Cloud(new("camera", StatusOnly: true)).Validate();
+        var styled = With(new WidgetCard("styled", Kind: "light", Icon: "i-desk-lamp", Device: "wb-demo", Control: "Brightness", Color: "#22C55E"));
+        var styledRoundtrip = WidgetProfile.DeserializeEnvelope(styled.SerializeEnvelope(new(""))).Profile.Cards[0];
+        check(styledRoundtrip.Color == "#22C55E" && styledRoundtrip.Icon == "i-desk-lamp" && styledRoundtrip.Device == "wb-demo", "icon and color roundtrip preserves device binding");
+        check(WidgetIconCatalog.Count >= 40 && WidgetIconCatalog.Contains("i-lights"), "local icon pack covers household categories");
+        foreach (var invalid in new[] { "red", "#123", "#GG0000", "22C55E", "#12345678" })
+            check(Rejects(() => With(new WidgetCard("bad-color", Color: invalid)).Validate()), "invalid custom color rejected: " + invalid);
+        check(Rejects(() => With(new WidgetCard("bad-icon", Icon: "i-unknown")).Validate()), "unknown explicit icon rejected");
+        var legacyBytes = JsonSerializer.SerializeToUtf8Bytes(new { v = 1, room = "Room", start = "c0", cards = Enumerable.Range(0, 48).Select(i => new { id = "c" + i, parent = "", kind = "light", name = new string('n', 48), icon = "light", device = new string('d', 39), control = new string('c', 39), min = 0, max = 100, step = 1, unit = "%" }), broker = new { host = "", port = 1883, username = "", password = "" } });
+        check(legacyBytes.Length == 12287, "legacy near-limit fixture remains below the original envelope bound");
+        var legacy = WidgetProfile.DeserializeEnvelope(legacyBytes);
+        check(legacy.Profile.SerializeEnvelope(legacy.Broker).SequenceEqual(legacyBytes), "empty colors do not enlarge or rehash legacy profiles");
+        var binding = new WidgetMqttBinding(RangeState: "fixture/brightness/state", RangeCommand: "fixture/brightness/set",
+            TapMode: "toggle", TapState: "fixture/power/state", OnTopic: "fixture/power/on", OffTopic: "fixture/power/off",
+            OnPayload: """{"power":true}""", OffPayload: "", Quantum: 1, OnState: "enabled", OffState: "disabled");
+        var customCard = new WidgetCard("custom", Kind: "light", Mqtt: binding, StepPercent: 4);
+        var customProfile = With(customCard) with { EncoderStepPercent = 2.5 };
+        var customRestored = WidgetProfile.DeserializeEnvelope(customProfile.SerializeEnvelope(new(""))).Profile;
+        check(customRestored.EncoderStepPercent == 2.5 && customRestored.Cards[0] == customCard, "MQTT channels and step policies survive profile roundtrip");
+        check(Rejects(() => With(customCard with { Mqtt = binding with { RangeState = "fixture/#" } }).Validate()), "custom MQTT rejects wildcard topic");
+        check(Rejects(() => With(customCard with { Mqtt = binding with { RangeState = null } }).Validate()), "numeric writes require a state topic");
+        check(Rejects(() => With(customCard with { Mqtt = binding with { OnState = "disabled" } }).Validate()), "toggle rejects ambiguous state values");
+        check(Rejects(() => With(customCard with { StepPercent = 0 }).Validate()), "custom encoder step must be positive");
         check(Rejects(() => (profile with { Start = "missing" }).Validate()), "missing startup card rejected");
         check(Rejects(() => (profile with { Cards = [] }).Validate()), "empty card list rejected");
         check(Rejects(() => With(new WidgetCard("a"), new("a")).Validate()), "duplicate card ids rejected");

@@ -1,5 +1,6 @@
 #include "power_bsp.h"
 #include "power_policy.h"
+#include "battery_policy.h"
 #include "lcd_bsp.h"
 #include "lcd_bl_pwm_bsp.h"
 #include <Arduino.h>
@@ -83,9 +84,43 @@ bool powerKnobInput()
   if (wasSleeping && !input.sleeping) setSleeping(false);
   return result;
 }
+static int batteryPercent=-1, batteryMv, warnedBand;
+static bool externalPower;
+static void sampleBattery()
+{
+  static uint32_t sampledAt;
+  static bool sampled;
+  static int filteredMv;
+  static lv_obj_t *icon;
+  const uint32_t now=millis();
+  if(sampled && now-sampledAt<3000)return;
+  if(!sampled)analogSetPinAttenuation(1,ADC_11db);
+  sampled=true;sampledAt=now;
+  // Waveshare ADC1_CH0 on GPIO1 measures the supply through a 1:1 divider.
+  int samples[5];
+  for(int i=0;i<5;i++){
+    samples[i]=2*analogReadMilliVolts(1);
+    for(int j=i;j>0 && samples[j]<samples[j-1];j--){int t=samples[j];samples[j]=samples[j-1];samples[j-1]=t;}
+  }
+  batteryMv=samples[2];
+  const bool usb=batteryMv>(externalPower ? 4300 : 4350) && batteryMv<5600;
+  if(usb || batteryMv<2500 || batteryMv>5500)filteredMv=0;
+  else filteredMv=filteredMv ? (filteredMv*3+batteryMv+2)/4 : batteryMv;
+  const int percent=filteredMv ? batteryEstimate(filteredMv) : -1;
+  if(usb || percent>=22)warnedBand=0;
+  if(percent>=0 && batteryWarningBand(percent)>warnedBand &&
+     (!effectPlayed || now-effectAt>=60)){
+    warnedBand=batteryWarningBand(percent);
+    powerHaptic(14);
+  }
+  if(percent==batteryPercent && usb==externalPower)return;
+  batteryPercent=percent;externalPower=usb;changed=true;
+
+}
 void powerLoop(bool inhibited)
 {
   if (!ready) return;
+  sampleBattery();
   if (inhibited) { input.lastInput = millis(); if (input.sleeping) setSleeping(false); }
   if (powerIdleDue(input, millis(), inhibited)) setSleeping(true);
 }
@@ -118,6 +153,8 @@ int powerReceive(cJSON *message)
 bool powerTakeChanged() { bool result = changed; changed = false; return result; }
 void powerAddState(cJSON *root)
 {
+  if(batteryPercent>=0)cJSON_AddNumberToObject(root,"batteryPercent",batteryPercent);
+  cJSON_AddBoolToObject(root,"externalPower",externalPower);
   cJSON_AddNumberToObject(root,"sleepSeconds",input.sleepSeconds);
   cJSON_AddBoolToObject(root,"hapticsEnabled",enabled);
   cJSON_AddBoolToObject(root,"hapticsAvailable",available);
@@ -126,6 +163,7 @@ void powerAddState(cJSON *root)
 void powerDiagnostics(cJSON *root)
 {
   powerAddState(root);
+  cJSON_AddNumberToObject(root,"batteryMillivolts",batteryMv);
   cJSON_AddNumberToObject(root,"displayPwm",ledc_get_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_1));
   cJSON_AddNumberToObject(root,"lastInput",input.lastInput);
   cJSON_AddNumberToObject(root,"hapticEffectCount",effectCount);

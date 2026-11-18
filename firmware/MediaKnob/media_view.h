@@ -9,9 +9,12 @@ void mediaViewBegin(lv_obj_t *parent);
 lv_obj_t *mediaViewContent(bool outgoing = false);
 void mediaViewState(const char *id, const char *title, const char *artist, const char *playback);
 void mediaViewSwipe(int direction);
+bool mediaViewOpeningArc(int &value,lv_color_t &color);
 void mediaViewAttachArc(lv_obj_t *arc);
 void mediaViewVolume(const char *id, int value, bool muted);
 bool mediaViewCapture();
 void mediaViewCommit(const char *id);
 void mediaViewLoop();
 void mediaViewDiagnostics(cJSON *root);
+
+void mediaViewColors(uint32_t active,uint32_t muted);

@@ -24,7 +24,7 @@ public sealed partial class MainForm : Form
     private IDeviceConnection active;
     private WifiSettings? wifiSettings = WifiSettings.Load();
     private readonly ComboBox mode = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 80 };
-    private readonly TextBox wifiHost = new() { Width = 145, PlaceholderText = "IP ручки" };
+    private readonly TextBox wifiHost = new() { Width = 145, PlaceholderText = "IP устройства" };
     private bool connectingWifi, wifiWanted, updating;
     private DateTime reconnectAfter;
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
@@ -33,7 +33,7 @@ public sealed partial class MainForm : Form
     private readonly Label playback = TextLabel("Ожидание медиасессии", 10);
     private readonly Label volumeText = TextLabel("Громкость", 12);
     private readonly Label connection = TextLabel("Устройство не подключено", 10);
-    private readonly Label notice = TextLabel("Можно управлять музыкой без подключённой ручки.", 10);
+    private readonly Label notice = TextLabel("Можно управлять музыкой без подключённого устройства.", 10);
     private readonly Label elapsed = TextLabel("0:00 / 0:00", 10);
     private readonly PictureBox artwork = new() { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom,
         BackColor = Color.FromArgb(29, 39, 48), Margin = new Padding(0, 0, 20, 0) };
@@ -52,6 +52,8 @@ public sealed partial class MainForm : Form
     private string connectedFirmware = "";
     private int? deviceBrightness;
     private int? deviceSleepSeconds;
+    private int? batteryPercent;
+    private bool? externalPower;
     private bool? deviceHapticsEnabled, deviceHapticsAvailable, deviceDisplaySleeping;
     private int mediaRevision;
     private bool refreshAgain;
@@ -139,6 +141,7 @@ public sealed partial class MainForm : Form
             {
                 connectedFirmware = command.Value ?? "";
                 if (command.Brightness is int brightness) deviceBrightness = brightness;
+                batteryPercent=command.BatteryPercent; externalPower=command.ExternalPower;
                 deviceSleepSeconds = command.SleepSeconds;
                 deviceHapticsEnabled = command.HapticsEnabled;
                 deviceHapticsAvailable = command.HapticsAvailable;
@@ -293,7 +296,7 @@ public sealed partial class MainForm : Form
                 iconDelivery.Select(selected.Id);
                 level = selected.Available ? selected.Volume : null;
                 muted = selected.Available ? selected.Muted : null;
-                Send(new { type = "state", version = 1, volume = level, muted, title = Limit(state.Title),
+                Send(new { type = "state", version = 1, volume = level, muted, volumeColor = Convert.ToInt32(mediaColors[..6], 16), muteColor = Convert.ToInt32(mediaColors[6..], 16), title = Limit(state.Title),
                     artist = Limit(state.Artist), playback = state.Playback, position = state.Position, duration = state.Duration,
                     mixerId = selected.Id, mixerName = Limit(selected.Name, 64), mixerIndex = mixer.Index + 1,
                     mixerCount = mixer.Channels.Count, mixerAvailable = selected.Available, mixerRequest });
@@ -306,6 +309,10 @@ public sealed partial class MainForm : Form
             if (!closing) { PublishDashboard(); if (refreshAgain) { refreshAgain = false; Post(RefreshAsync); } }
         }
     }
+
+    private const string MediaKey = @"HKEY_CURRENT_USER\Software\WaveshareCompanion";
+    private string mediaColors = Microsoft.Win32.Registry.GetValue(MediaKey, "MediaColors", null) is string { Length: 12 } savedColors && savedColors.All(Uri.IsHexDigit)
+        ? savedColors : "3B82F6E87987";
 
     private void PublishDashboard()
     {
@@ -320,7 +327,9 @@ public sealed partial class MainForm : Form
                 port = ports.SelectedItem as string ?? "", ports = ports.Items.Cast<string>().ToArray(), paired = wifiSettings is not null,
                 firmware = connectedFirmware, status = connection.Text, brightness = deviceBrightness,
                 sleepSeconds = deviceSleepSeconds, hapticsEnabled = deviceHapticsEnabled,
-                hapticsAvailable = deviceHapticsAvailable, displaySleeping = deviceDisplaySleeping },
+                batteryPercent, externalPower, hapticsAvailable = deviceHapticsAvailable, displaySleeping = deviceDisplaySleeping },
+            mediaColors,
+            alice = new { connected = aliceAccount != null, clientId = aliceAccount?.ClientId ?? "", devices = aliceCatalog.Devices, scenarios = aliceCatalog.Scenarios },
             media = new { title = state.Title, artist = state.Artist, playback = state.Playback, position = state.Position, duration = state.Duration },
             widgets = new { profile = widgetProfile, broker = new { host = widgetBroker.Host, port = widgetBroker.Port, username = widgetBroker.Username,
                 passwordSet = !string.IsNullOrEmpty(widgetBroker.Password) }, saved = profileStored, sending = sendingProfile,
@@ -331,7 +340,8 @@ public sealed partial class MainForm : Form
 
     private async Task HandleDashboardCommandAsync(DashboardCommand command)
     {
-        bool exclusive = command.Action is "connect" or "disconnect" or "wifiPair" or "wifiConfigure" or "enableAp" or "ota" or "profileSave" or "profileSend";
+        bool exclusive = command.Action is "connect" or "disconnect" or "wifiPair" or "wifiConfigure" or "enableAp" or "ota" or "profileSave" or "profileSend"
+            or "aliceConnect" or "aliceDisconnect" or "aliceCatalog";
         if (exclusive && (webBusy || updating || connectingWifi || sendingProfile)) { dashboard.Reply(command.RequestId, false, "Дождитесь завершения текущей операции."); return; }
         if (exclusive) webBusy = true;
         try
@@ -339,30 +349,37 @@ public sealed partial class MainForm : Form
             PublishDashboard();
             switch (command.Action)
             {
+                case "aliceConnect" or "aliceDisconnect" or "aliceCatalog":
+                    await UpdateAliceAsync(command.Action, command.Text); break;
+                case "mediaColors":
+                    Microsoft.Win32.Registry.SetValue(MediaKey, "MediaColors", command.Text!);
+                    mediaColors = command.Text!;
+                    await RefreshAsync();
+                    break;
                 case "profileSave": await SaveWidgetProfileAsync(command.Payload!); break;
                 case "profileSend": await SendWidgetProfileAsync(); break;
                 case "deviceSettings":
-                    if (!ready || !active.IsOpen) throw new IOException("Сначала подключите ручку.");
+                    if (!ready || !active.IsOpen) throw new IOException("Сначала подключите устройство.");
                     if (deviceSleepSeconds is null || deviceHapticsEnabled is null || deviceHapticsAvailable is null)
-                        throw new IOException("Обновите прошивку ручки для настройки сна и вибрации.");
+                        throw new IOException("Обновите прошивку устройства для настройки сна и вибрации.");
                     if (command.HapticsEnabled == true && deviceHapticsEnabled != true && deviceHapticsAvailable != true)
-                        throw new IOException("Вибромотор на этой ручке недоступен.");
+                        throw new IOException("Вибромотор на этом устройстве недоступен.");
                     active.Send(new { type = "device_settings", version = 1, sleepSeconds = command.SleepSeconds, hapticsEnabled = command.HapticsEnabled });
                     break;
                 case "wake":
-                    if (!ready || !active.IsOpen) throw new IOException("Сначала подключите ручку.");
-                    if (deviceSleepSeconds is null || deviceDisplaySleeping is null) throw new IOException("Прошивка ручки не поддерживает управление сном.");
+                    if (!ready || !active.IsOpen) throw new IOException("Сначала подключите устройство.");
+                    if (deviceSleepSeconds is null || deviceDisplaySleeping is null) throw new IOException("Прошивка устройства не поддерживает управление сном.");
                     active.Send(new { type = "wake", version = 1 });
                     break;
                 case "hapticTest":
-                    if (!ready || !active.IsOpen) throw new IOException("Сначала подключите ручку.");
-                    if (deviceHapticsAvailable != true) throw new IOException("Вибромотор на этой ручке недоступен.");
+                    if (!ready || !active.IsOpen) throw new IOException("Сначала подключите устройство.");
+                    if (deviceHapticsAvailable != true) throw new IOException("Вибромотор на этом устройстве недоступен.");
                     if (deviceHapticsEnabled != true) throw new IOException("Сначала включите вибрацию и сохраните настройки.");
                     active.Send(new { type = "haptic_test", version = 1 });
                     break;
                 case "brightness":
-                    if (!ready || !active.IsOpen) throw new IOException("Сначала подключите ручку.");
-                    if (deviceBrightness is null) throw new IOException("Обновите прошивку ручки до 0.7.1 или новее.");
+                    if (!ready || !active.IsOpen) throw new IOException("Сначала подключите устройство.");
+                    if (deviceBrightness is null) throw new IOException("Обновите прошивку устройства до 0.7.1 или новее.");
                     Send(new { type = "brightness", version = 1, value = command.Volume }); break;
                 case "select": RefreshMixer(); mixer.Select(command.Target!); break;
                 case "volume":
@@ -397,7 +414,7 @@ public sealed partial class MainForm : Form
                     var configured = await WifiProvisioner.ConfigureAsync(command.Port!, command.Ssid!, command.Password!, generated);
                     configured.Save(); wifiSettings = configured; wifiHost.Text = configured.Host;
                     var configuredInfo = await DeviceHttp.GetInfoAsync(configured);
-                    if (configuredInfo.DeviceId != configured.DeviceId) throw new IOException("Проверьте IP-адрес ручки.");
+                    if (configuredInfo.DeviceId != configured.DeviceId) throw new IOException("Проверьте IP-адрес устройства.");
                     mode.SelectedIndex = 1; await ConnectWifiAsync(); break;
                 case "wifiPair":
                     Disconnect("Проверка сопряжения…");
@@ -407,7 +424,7 @@ public sealed partial class MainForm : Form
                     wifiHost.Text = settings.Host; mode.SelectedIndex = 1; await ConnectWifiAsync(); break;
                 case "enableAp":
                     Disconnect("Включение точки настройки"); await WifiProvisioner.EnableApAsync(command.Port!);
-                    notice.Text = "Данные подключения к точке настройки появятся на экране ручки."; break;
+                    notice.Text = "Данные подключения к точке настройки появятся на экране устройства."; break;
                 case "ota": await UpdateFirmwareAsync(); break;
             }
             dashboard.Reply(command.RequestId, true);
@@ -525,6 +542,7 @@ public sealed partial class MainForm : Form
         ready = false;
         deviceBrightness = null;
         deviceSleepSeconds = null;
+        batteryPercent=null; externalPower=null;
         deviceHapticsEnabled = deviceHapticsAvailable = deviceDisplaySleeping = null;
         try { active.Dispose(); } catch (IOException) { }
         connect.Text = "Подключить"; ports.Enabled = true; connection.Text = message;
@@ -562,11 +580,11 @@ public sealed partial class MainForm : Form
     private async Task UpdateFirmwareAsync()
     {
         if (updating || connectingWifi) return;
-        if (wifiSettings is null || mode.SelectedIndex != 1 || !ready) { notice.Text = "Для OTA сначала подключитесь к ручке по Wi-Fi."; return; }
+        if (wifiSettings is null || mode.SelectedIndex != 1 || !ready) { notice.Text = "Для OTA сначала подключитесь к устройству по Wi-Fi."; return; }
         using var picker = new OpenFileDialog { Filter = "Прошивка приложения (*.bin)|*.bin", Title = "Выберите MediaKnob.ino.bin",
             InitialDirectory = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../firmware")) };
         if (picker.ShowDialog(this) != DialogResult.OK) return;
-        updating = true; notice.Text = "Загружаю обновление… Не отключайте питание ручки.";
+        updating = true; notice.Text = "Загружаю обновление… Не отключайте питание устройства.";
         mode.Enabled = connect.Enabled = wifiHost.Enabled = false;
         try
         {
