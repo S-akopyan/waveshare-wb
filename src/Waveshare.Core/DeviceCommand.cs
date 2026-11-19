@@ -35,6 +35,10 @@ public sealed record DeviceCommand(string Type, int Delta = 0, string? Target = 
                     root.TryGetProperty("request", out var request) && request.TryGetInt32(out var sequence) && sequence > 0
                     ? new(name, delta, Request: sequence) : null;
             }
+            if (name == "media_text_ack")
+                return root.TryGetProperty("transfer", out var mediaTransfer) && mediaTransfer.ValueKind == JsonValueKind.String &&
+                    mediaTransfer.GetString() is { Length: 32 } mediaToken && mediaToken.All(Uri.IsHexDigit)
+                    ? new(name, Transfer: mediaToken) : null;
             if (name is "mixer_volume_delta" or "mixer_mute" or "icon_ack")
             {
                 if (!root.TryGetProperty("target", out var target) || target.ValueKind != JsonValueKind.String) return null;

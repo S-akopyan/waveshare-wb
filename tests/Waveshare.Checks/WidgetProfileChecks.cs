@@ -39,6 +39,32 @@ public static class WidgetProfileChecks
         var sensor = new AliceBinding("sensor", Property: new("float", "temperature", "°C"));
         check(WidgetProfile.DeserializeEnvelope(Cloud(sensor).SerializeEnvelope(new(""))).Profile.Cards.Single().Alice == sensor,
             "read-only Alice sensors roundtrip without actions");
+        var readings = new WidgetCard[] {
+            new("mqtt-reading", Kind: "light", Min: -20, Max: 50, Unit: "°C", Mqtt: new(RangeState: "lab/temperature"), Sensor: new(2, Scale: true)),
+            new("alice-reading", Kind: "light", Alice: sensor, Sensor: new()),
+            new("demo-reading", Kind: "light", Unit: "%", Sensor: new(DemoValue: "20.9")),
+        };
+        check(WidgetProfile.DeserializeEnvelope(With(readings).SerializeEnvelope(new(""))).Profile.Cards.SequenceEqual(readings),
+            "sensor settings for MQTT, Alice and local demo survive a profile roundtrip");
+        check(Rejects(() => With(readings[0] with { Mqtt = new(RangeState: "lab/temperature", RangeCommand: "lab/temperature/set") }).Validate()),
+            "MQTT sensor cannot publish commands");
+        check(Rejects(() => With(readings[1] with { Alice = sensor with { Toggle = true } }).Validate()),
+            "Alice sensor cannot control the device");
+        check(Rejects(() => With(readings[2] with { Sensor = new(4, "20.9") }).Validate()),
+            "sensor precision is bounded");
+        check(Rejects(() => With(readings[1] with { Sensor = new(Scale: true), Alice = new("sensor", StatusOnly: true) }).Validate()),
+            "status-only Alice sensors cannot use a numeric scale");
+        var dimmer = new WidgetCard("demo-dimmer", Kind: "light", DemoBrightness: 0);
+        check(WidgetProfile.DeserializeEnvelope(With(dimmer).SerializeEnvelope(new(""))).Profile.Cards.Single() == dimmer,
+            "an initially off demo dimmer keeps zero brightness on the wire");
+        check(Rejects(() => With(dimmer with { DemoBrightness = 101 }).Validate()) &&
+            Rejects(() => With(dimmer with { DemoInitialOn = true }).Validate()) &&
+            Rejects(() => With(dimmer with { Mqtt = new() }).Validate()), "demo dimmers reject invalid brightness or additional controls");
+        var thermostat = new WidgetCard("demo-thermostat", Kind: "climate", Min: 10, Max: 35, Step: 0.5, Unit: "°C", Thermostat: new(21.5, 23));
+        check(WidgetProfile.DeserializeEnvelope(With(thermostat).SerializeEnvelope(new(""))).Profile.Cards.Single() == thermostat,
+            "demo thermostat persists current temperature and target separately");
+        check(Rejects(() => With(thermostat with { Thermostat = new(21.5, 23.1) }).Validate()),
+            "demo thermostat target stays on its configured increment");
         var command = new AliceTapCommand("color_setting", "hsv", JsonSerializer.SerializeToElement(new { h = 120, s = 80, v = 90 }));
         var cloud = sensor with { TapCommand = command };
         var restoredCommand = WidgetProfile.DeserializeEnvelope(Cloud(cloud).SerializeEnvelope(new(""))).Profile.Cards.Single().Alice!.TapCommand!;

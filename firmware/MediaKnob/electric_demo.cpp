@@ -7,7 +7,7 @@
 // Compatibility entry points retained for the main loop. The meter experiment
 // lives separately under experiments/electric-meter/firmware-widget.
 static lv_obj_t *deviceScreen,*overviewScreen;
-static void back(){lv_scr_load(deviceScreen);}
+static void back(){lv_scr_load(deviceScreen);powerHaptic(HapticCue::Swipe);}
 static void openDevice(int,const char *id){if(widgetOverviewOpen(id))lv_scr_load(deviceScreen);}
 void electricDemoBegin(){
   deviceScreen=lv_scr_act();overviewScreen=lv_obj_create(nullptr);lv_obj_remove_style_all(overviewScreen);
@@ -15,7 +15,7 @@ void electricDemoBegin(){
   honeycombBegin(overviewScreen,openDevice,back);
 }
 bool electricDemoActive(){return honeycombActive();}
-void electricDemoOpenOverview(){if(!overviewScreen||honeycombActive())return;if(honeycombShow()){lv_scr_load(overviewScreen);powerHaptic();}}
+void electricDemoOpenOverview(){if(!overviewScreen||honeycombActive())return;if(honeycombShow())lv_scr_load(overviewScreen);}
 void electricDemoLoop(int delta){if(honeycombActive())honeycombLoop(delta);}
 bool electricDemoReceive(cJSON *message){
   auto *type=cJSON_GetObjectItemCaseSensitive(message,"type");if(!cJSON_IsString(type))return false;

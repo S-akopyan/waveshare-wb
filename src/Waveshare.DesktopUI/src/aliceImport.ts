@@ -48,19 +48,33 @@ function createDevice(device: AliceDevice, id: string, parent: string): WidgetCa
     id, parent, kind: 'light', name: fitText(device.name, 48) || 'Устройство Яндекса',
     icon: aliceDeviceIcon(device.type), device: '', control: '',
     min: range?.min ?? 0, max: range?.max ?? 100, step: range?.step ?? 1, unit: fitText(range?.unit ?? '', 48), alice,
+    sensor: !range && !alice.toggle && !alice.tapCommand ? { decimals: 1 } : undefined,
   }
 }
 
-export function planAliceImport(profile: WidgetProfile, account: AliceAccount, limit = maxWidgetCards) {
+type Destination = 'create' | 'skip' | `group:${string}`
+export type AliceRoomDestinations = Record<string, Destination>
+const deviceRoomKey = (device: AliceDevice) => device.roomId ? `id:${device.roomId}` : device.room ? `name:${device.room}` : 'unassigned'
+
+export function aliceImportRooms(account: AliceAccount) {
+  const rooms = new Map(account.rooms?.map(room => [`id:${room.id}`, { name: room.name, count: 0 }]))
+  for (const device of account.devices) {
+    const key = deviceRoomKey(device)
+    if (!rooms.has(key)) rooms.set(key, { name: device.room || 'Без комнаты', count: 0 })
+    rooms.get(key)!.count++
+  }
+  return rooms
+}
+
+export function planAliceImport(profile: WidgetProfile, account: AliceAccount, limit = maxWidgetCards, destinations: AliceRoomDestinations = {}) {
   const cards = [...profile.cards]
   const cardsById = new Map(cards.map(card => [card.id, card]))
   const boundDevices = new Set(cards.flatMap(card => card.alice?.deviceId ? [card.alice.deviceId] : []))
-  const roomNames = new Map(account.rooms?.map(room => [`id:${room.id}`, room.name]))
-  const importedRooms = new Map<string, string>()
+  const roomNames = aliceImportRooms(account)
+  const roomsWithoutSlots = new Set<string>()
   let roomsAdded = 0
   let devicesAdded = 0
   let skipped = 0
-  let skippedRooms = 0
 
   function add(card: WidgetCard) {
     cardsById.set(card.id, card)
@@ -78,14 +92,22 @@ export function planAliceImport(profile: WidgetProfile, account: AliceAccount, l
   }
 
   function prepareRoom(key: string, name: string) {
-    const id = importedRooms.get(key) ?? availableId('ya-room', key, true)
+    const target = destinations[key]
+    if (target === 'skip') return null
+    const mapped = target?.startsWith('group:') ? cardsById.get(target.slice(6)) : undefined
+    if (mapped) {
+      let ancestor: WidgetCard | undefined = mapped
+      let depth = 0
+      while (ancestor && depth < 6) { depth++; ancestor = cardsById.get(ancestor.parent) }
+      if (mapped.kind === 'group' && depth < 6) return { id: mapped.id, existing: true, add() {} }
+    }
+    const id = availableId('ya-room', key, true)
     return {
       id, existing: cardsById.has(id),
       add() {
         if (cardsById.has(id)) return
         add({ id, parent: '', kind: 'group', name: fitText(name, 48) || 'Комната Яндекса',
           icon: 'i-room', device: '', control: '', min: 0, max: 100, step: 1, unit: '' })
-        importedRooms.set(key, id)
         roomsAdded++
       },
     }
@@ -93,10 +115,12 @@ export function planAliceImport(profile: WidgetProfile, account: AliceAccount, l
 
   for (const device of account.devices) {
     if (boundDevices.has(device.id)) continue
-    const key = device.roomId ? `id:${device.roomId}` : device.room ? `name:${device.room}` : 'unassigned'
-    const room = prepareRoom(key, roomNames.get(key) || device.room || 'Без комнаты')
+    const key = deviceRoomKey(device)
+    const room = prepareRoom(key, roomNames.get(key)?.name || 'Без комнаты')
+    if (!room) continue
     if (cards.length + (room.existing ? 1 : 2) > limit) {
       skipped++
+      if (!room.existing) roomsWithoutSlots.add(key)
       continue
     }
     room.add()
@@ -105,14 +129,17 @@ export function planAliceImport(profile: WidgetProfile, account: AliceAccount, l
     devicesAdded++
   }
   // Import empty rooms after their populated counterparts so devices get space first.
-  for (const [key, name] of roomNames) {
-    const room = prepareRoom(key, name)
-    if (room.existing) continue
+  for (const [key, roomInfo] of roomNames) {
+    // Rooms with devices were already considered, including when a device
+    // was manually bound to a different group.
+    if (roomInfo.count) continue
+    const room = prepareRoom(key, roomInfo.name)
+    if (!room || room.existing) continue
     if (cards.length >= limit) {
-      skippedRooms++
+      roomsWithoutSlots.add(key)
       continue
     }
     room.add()
   }
-  return { profile: roomsAdded || devicesAdded ? { ...profile, cards } : profile, roomsAdded, devicesAdded, skipped, skippedRooms }
+  return { profile: roomsAdded || devicesAdded ? { ...profile, cards } : profile, roomsAdded, devicesAdded, skipped, skippedRooms: roomsWithoutSlots.size }
 }

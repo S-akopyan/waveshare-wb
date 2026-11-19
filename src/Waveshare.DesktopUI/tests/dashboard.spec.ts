@@ -3,7 +3,7 @@ import type { WidgetCard } from '../src/widgets'
 import type { AliceAccount } from '../src/bridge'
 
 test('overview text size is included in the saved knob profile', async ({ page }) => {
-  await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name: 'Устройство', exact: true }).click()
   const textSize = page.getByRole('combobox', { name: 'Размер подписей на панели' })
   await expect(textSize).toHaveText('Обычный')
   await textSize.click()
@@ -31,7 +31,7 @@ test('Alice account login, catalog and mixed profile survive disconnection', asy
     await page.getByRole('combobox', { name: label, exact: true }).click()
     await page.getByRole('option', { name, exact: true }).click()
   }
-  await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name: 'Дом с Алисой', exact: true }).click()
   const login = page.getByRole('button', { name: 'Войти через Яндекс' })
   await expect(login).toBeDisabled()
   await page.getByLabel('Client ID приложения Яндекса').fill(clientId)
@@ -48,12 +48,16 @@ test('Alice account login, catalog and mixed profile survive disconnection', asy
   await page.getByRole('button', { name: 'Обновить каталог' }).click()
   expect(await page.evaluate(() => (window as unknown as {commands: object[]}).commands.at(-1))).toMatchObject({ action: 'aliceCatalog' })
   await result(true)
+  await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
   await page.getByRole('button', { name: 'Карточка', exact: true }).click()
   await page.getByLabel('Переименовать карточку').fill('Карточка MQTT')
   await page.getByLabel('Переименовать карточку').press('Enter')
+  await page.getByRole('tab', { name: 'Привязка' }).click()
   await page.getByLabel('Топик команды поворота').fill('test/lamp/set')
   await page.getByTestId('card-row-media').click()
+  await page.getByRole('tab', { name: 'Значок и цвет' }).click()
   await page.getByLabel('Свой цвет').fill('#abcdef')
+  await page.getByRole('tab', { name: 'Привязка' }).click()
   await select('Источник', 'Дом с Алисой')
   await select('Устройство в Доме с Алисой', 'Кабинет · Лампа')
   const toggle = page.getByRole('switch', { name: 'Включать и выключать устройство' })
@@ -72,19 +76,21 @@ test('Alice account login, catalog and mixed profile survive disconnection', asy
     alice: { deviceId: 'lamp-id', toggle: true, range: 'brightness', holdScenario: 'evening' } })
   expect(alice.mqtt).toBeUndefined()
   expect(cards.find(card => card.name === 'Карточка MQTT')?.mqtt?.rangeCommand).toBe('test/lamp/set')
+  await page.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name: 'Дом с Алисой', exact: true }).click()
   await page.getByRole('button', { name: 'Отключить аккаунт' }).click()
   expect(await page.evaluate(() => (window as unknown as {commands: object[]}).commands.at(-1))).toMatchObject({ action: 'aliceDisconnect' })
   await result(true)
   await update({ connected: false, clientId, devices: [], scenarios: [] })
-  await expect(page.getByLabel('Устройство в Доме с Алисой')).toHaveText('Сохранено · lamp-id')
   await expect(login).toBeEnabled()
+  await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
+  await expect(page.getByLabel('Устройство в Доме с Алисой')).toHaveText('Сохранено · lamp-id')
   await select('Источник', 'Устройство MQTT')
   await page.getByRole('button', { name: 'Сохранить и передать' }).click()
   const reverted = await page.evaluate(() => (window as unknown as { commands: { action: string; profile: { cards: WidgetCard[] } }[] })
     .commands.findLast(c => c.action === 'profileSave')!.profile.cards.find(c => c.id === 'media'))
   expect(reverted?.alice).toBeUndefined()
 })
-test('Alice imports room groups and bound cards into the saved profile', async ({ page }) => {
+test('Alice imports bound cards into a selected existing group', async ({ page }) => {
   const alice: AliceAccount = {
     connected: true, clientId: '', scenarios: [],
     rooms: [{ id: 'office', name: 'Кабинет' }],
@@ -94,18 +100,21 @@ test('Alice imports room groups and bound cards into the saved profile', async (
     }],
   }
   await page.evaluate(payload => (window as unknown as { pushNative: (message: unknown) => void }).pushNative({ type: 'state', payload }), { ...snapshot, alice })
-  await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name: 'Дом с Алисой', exact: true }).click()
   await page.getByRole('button', { name: 'Импортировать комнаты и устройства', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Импортировать комнаты и устройства?' })
-  await dialog.getByRole('button', { name: 'Импортировать и сохранить' }).click()
+  await dialog.getByLabel(/Кабинет/).selectOption('group:lighting')
+  await dialog.getByRole('button', { name: 'Добавить в черновик' }).click()
+  expect(await page.evaluate(() => (window as unknown as { commands: {action: string}[] }).commands.some(command => command.action === 'profileSave'))).toBe(false)
+  await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
+  await page.getByRole('button', { name: 'Сохранить и передать' }).click()
   const saved = await page.evaluate(() => {
     const native = window as unknown as { commands: { action: string; profile: { cards: WidgetCard[] } }[] }
     return native.commands.findLast(command => command.action === 'profileSave')!.profile.cards
   })
-  const room = saved.find(card => card.name === 'Кабинет')
-  expect(room?.kind).toBe('group')
+  expect(saved.some(card => card.name === 'Кабинет')).toBe(false)
   expect(saved.find(card => card.name === 'Лампа')).toMatchObject({
-    parent: room?.id, alice: { deviceId: 'office-light', toggle: true, range: 'brightness' },
+    parent: 'lighting', alice: { deviceId: 'office-light', toggle: true, range: 'brightness' },
   })
   expect(saved.some(card => card.id === 'media')).toBe(true)
 })
@@ -134,6 +143,7 @@ test('Alice saves typed custom commands, relative ranges and sensor-only cards',
   }
   await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
   await page.getByTestId('card-row-media').click()
+  await page.getByRole('tab', { name: 'Привязка' }).click()
   await select('Источник', 'Дом с Алисой')
   await select('Устройство в Доме с Алисой', 'Другое устройство')
   await expect(page.getByText(/Видеопоток камеры \(просмотр на панели недоступен\)/)).toBeVisible()
@@ -170,11 +180,17 @@ test('Alice saves typed custom commands, relative ranges and sensor-only cards',
   expect((await saveBinding())?.statusOnly).toBeUndefined()
 })
 test('media opens directly into appearance and card categories use the styled menu', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 820 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
   await page.getByTestId('card-row-media').click()
   await expect(page.getByLabel('Название карточки')).toHaveCount(0)
   await expect(page.getByLabel('Расположение')).toHaveCount(0)
-  await expect(page.getByRole('heading', { name: 'Значок и цвет' })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Значок и цвет', selected: true })).toBeVisible()
+  const menu = (await page.locator('.widget-tree').boundingBox())!
+  const inspector = (await page.locator('.widget-card-form').boundingBox())!
+  expect(menu.y).toBeCloseTo(inspector.y)
+  expect(menu.height).toBeCloseTo(inspector.height)
   await expect(page.getByRole('button', { name: /Автоматический/ })).toHaveCount(0)
   await page.screenshot({ path: 'C:/Waveshare/artifacts/widget-media-editor-preview.png', fullPage: true })
   await page.getByTestId('card-row-lighting').click()
@@ -274,7 +290,7 @@ test('brightness settings send a bounded command and clock arc spans the upper 2
   expect(geometry[0].x).toBeCloseTo(49.936, 0); expect(geometry[0].y).toBeCloseTo(203.499, 0)
   expect(geometry[1].x).toBeCloseTo(120, 0); expect(geometry[1].y).toBeLessThan(12)
   expect(geometry[2].x).toBeCloseTo(190.064, 0); expect(geometry[2].y).toBeCloseTo(203.499, 0)
-  await page.getByTestId('settings-button').click()
+  await page.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name: 'Устройство', exact: true }).click()
   const slider = page.getByRole('slider', { name: 'Яркость экрана' })
   await expect(slider).toHaveAttribute('aria-valuemin', '1')
   await slider.focus(); await slider.press('ArrowLeft')
@@ -359,7 +375,7 @@ test('missing application artwork uses a compact monitor glyph inside the same s
   await expect(page.locator('.knob-volume-ring')).toHaveCount(1)
 })
 test('brightness drag retains submitted level until device echo arrives', async ({ page }) => {
-  await page.getByTestId('settings-button').click()
+  await page.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name: 'Устройство', exact: true }).click()
   const slider = page.getByRole('slider', { name: 'Яркость экрана' })
   const box = (await slider.boundingBox())!
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
@@ -374,7 +390,7 @@ test('brightness drag retains submitted level until device echo arrives', async 
 })
 test('room editor saves a directly bound startup card nested in a group without retaining password', async ({ page }) => {
   await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
-  await page.getByLabel('Комната', { exact: true }).fill('Кабинет')
+  await page.getByLabel('Название комнаты', { exact: true }).fill('Кабинет')
   await page.getByTestId('card-row-lighting').click()
   await page.locator('.widget-add-actions').getByRole('button', { name: 'Карточка', exact: true }).click()
   await page.getByLabel('Переименовать карточку', { exact: true }).fill('Настольная лампа')
@@ -386,13 +402,16 @@ test('room editor saves a directly bound startup card nested in a group without 
   await page.getByLabel('Свой цвет').fill('#596273')
   await page.getByRole('button',{name:'Включено',exact:true}).click()
   await expect(page.getByLabel('Свой цвет')).toHaveValue('#d97706')
+  await page.getByRole('tab', { name: 'Привязка' }).click()
   await page.getByRole('combobox',{name:'Действие удержания'}).click()
   await page.getByRole('option',{name:'Отправить сообщение'}).click()
   await page.getByLabel('Топик команды удержания').fill('test/scene/set')
   await page.getByLabel('Сообщение удержания').fill('evening')
   await page.getByLabel('Топик числового состояния', { exact: true }).fill('test/brightness')
   await page.getByLabel('Топик команды поворота', { exact: true }).fill('test/brightness/set')
+  await page.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name: 'Устройство', exact: true }).click()
   await page.getByLabel('Общий шаг энкодера, % диапазона', { exact: true }).fill('4')
+  await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
   await page.getByRole('combobox', { name: 'Шаг энкодера', exact: true }).click()
   await page.getByRole('option', { name: 'Свой для карточки' }).click()
   await page.getByLabel('Свой шаг, % диапазона', { exact: true }).fill('8')
@@ -403,6 +422,7 @@ test('room editor saves a directly bound startup card nested in a group without 
   await page.getByLabel('Сообщение включения', { exact: true }).fill('{"power":true}')
   await page.getByRole('combobox', { name: 'Стартовый экран' }).click()
   await page.getByRole('option', { name: 'Настольная лампа', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name: 'MQTT', exact: true }).click()
   await page.getByLabel('Адрес брокера', { exact: true }).fill('192.168.1.10')
   await page.getByLabel('Пароль MQTT', { exact: true }).fill('test-only-secret')
   await page.getByRole('button', { name: 'Сохранить и передать', exact: true }).click()
@@ -443,7 +463,8 @@ test('room editor moves cards into and out of groups and blocks parent cycles', 
 test('failed profile acknowledgement preserves dirty draft and entered secret', async ({ page }) => {
   await page.evaluate(() => { (window as unknown as { rejectProfileSave: boolean }).rejectProfileSave = true })
   await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
-  await page.getByLabel('Комната', { exact: true }).fill('Несохранённая')
+  await page.getByLabel('Название комнаты', { exact: true }).fill('Несохранённая')
+  await page.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name: 'MQTT', exact: true }).click()
   await page.getByLabel('Пароль MQTT', { exact: true }).fill('test-only-unsaved')
   await page.getByRole('button', { name: 'Сохранить и передать', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('Профиль не принят')
@@ -454,10 +475,10 @@ test('failed profile acknowledgement preserves dirty draft and entered secret', 
 
 test('page transitions preserve the room draft and respect reduced motion', async ({ page }) => {
   await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
-  await page.getByLabel('Комната', { exact: true }).fill('Мой кабинет')
+  await page.getByLabel('Название комнаты', { exact: true }).fill('Мой кабинет')
   await page.getByRole('button', { name: 'Микшер', exact: true }).click()
   await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
-  await expect(page.getByLabel('Комната', { exact: true })).toHaveValue('Мой кабинет')
+  await expect(page.getByLabel('Название комнаты', { exact: true })).toHaveValue('Мой кабинет')
   expect(await page.locator('.page-transition:not([hidden])').evaluate(element => getComputedStyle(element).animationName)).toBe('page-enter')
   await page.emulateMedia({ reducedMotion: 'reduce' })
   expect(await page.locator('.page-transition:not([hidden])').evaluate(element => getComputedStyle(element).animationName)).toBe('none')
@@ -477,6 +498,7 @@ test('media palette colors muted sliders and the preview and saves as a pair', a
 test('switch devices hide range controls and preserve the numeric binding when switching back', async ({page})=>{
   await page.getByRole('button',{name:'Карточки и комнаты',exact:true}).click()
   await page.getByRole('button',{name:'Карточка',exact:true}).click()
+  await page.getByRole('tab', { name: 'Привязка' }).click()
   await page.getByLabel('Топик числового состояния').fill('test/dimmer')
   const type=page.getByRole('combobox',{name:'Тип устройства'})
   await type.click()
@@ -498,6 +520,7 @@ test('media card saves independent muted artwork and touch actions',async({page}
   await page.getByRole('button',{name:'Без звука',exact:true}).click()
   await page.getByRole('button',{name:'Значок: Жалюзи',exact:true}).click()
   await page.getByLabel('Свой цвет').fill('#596273')
+  await page.getByRole('tab', { name: 'Привязка' }).click()
   await page.getByRole('combobox',{name:'Касание экрана'}).click()
   await page.getByRole('option',{name:'Следующий трек'}).click()
   await page.getByRole('combobox',{name:'Долгое удержание'}).click()
@@ -505,6 +528,105 @@ test('media card saves independent muted artwork and touch actions',async({page}
   await page.getByRole('button',{name:'Сохранить и передать'}).click()
   const card=await page.evaluate(()=>(window as unknown as {commands:{action:string;profile:{cards:{id:string}[]}}[]}).commands.findLast(c=>c.action==='profileSave')!.profile.cards.find(c=>c.id==='media'))
   expect(card).toMatchObject({offColor:'#596273',offIcon:'i-blinds',mediaTap:'next',mediaHold:'none'})
+})
+
+test('sensor binding shows only the reading and sends no command fields', async ({ page }) => {
+  await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
+  await page.getByRole('button', { name: 'Карточка', exact: true }).click()
+  await page.getByRole('tab', { name: 'Привязка' }).click()
+  await page.getByRole('combobox', { name: 'Тип устройства' }).click()
+  await page.getByRole('option', { name: 'Датчик', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Поворот кольца' })).toHaveCount(0)
+  await expect(page.getByLabel('Действие удержания')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Сохранить и передать' }).click()
+  await expect(page.getByRole('alert')).toContainText('Укажите топик показания')
+  await page.getByLabel('Топик показания').fill('lab/temperature')
+  await page.getByLabel('Единица измерения').fill('°C')
+  await page.getByRole('combobox', { name: 'Знаков после запятой' }).click()
+  await page.getByRole('option', { name: '2', exact: true }).click()
+  await page.getByRole('switch', { name: 'Показывать шкалу' }).click()
+  await page.getByLabel('Минимум', { exact: true }).fill('-20')
+  await page.getByLabel('Максимум', { exact: true }).fill('-30')
+  await page.getByRole('button', { name: 'Сохранить и передать' }).click()
+  await expect(page.getByRole('alert')).toContainText('Проверьте диапазон')
+  await page.getByLabel('Максимум', { exact: true }).fill('50')
+  await page.getByRole('button', { name: 'Сохранить и передать' }).click()
+  const card = await page.evaluate(() => (window as unknown as { commands: { action: string; profile: { cards: WidgetCard[] } }[] })
+    .commands.findLast(command => command.action === 'profileSave')?.profile.cards.at(-1))
+  expect(card).toMatchObject({ mqtt: { rangeState: 'lab/temperature' }, unit: '°C', min: -20, max: 50, sensor: { decimals: 2, scale: true } })
+  expect(card?.mqtt?.rangeCommand).toBeUndefined()
+})
+
+test('a local demo dimmer saves zero brightness without switch or MQTT fields', async ({ page }) => {
+  await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
+  await page.getByRole('button', { name: 'Карточка', exact: true }).click()
+  await page.getByRole('tab', { name: 'Привязка' }).click()
+  await page.getByRole('combobox', { name: 'Источник' }).click()
+  await page.getByRole('option', { name: 'Демонстрация', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Тип устройства' }).click()
+  await page.getByRole('option', { name: 'Диммируемый свет', exact: true }).click()
+  await page.getByLabel('Начальная яркость, %').fill('0')
+  await page.getByRole('button', { name: 'Сохранить и передать' }).click()
+  const card = await page.evaluate(() => (window as unknown as { commands: { action: string; profile: { cards: WidgetCard[] } }[] })
+    .commands.findLast(command => command.action === 'profileSave')?.profile.cards.at(-1))
+  expect(card).toMatchObject({ demoBrightness: 0, min: 0, max: 100, unit: '%' })
+  expect(card?.demoInitialOn).toBeUndefined()
+  expect(card?.mqtt).toBeUndefined()
+})
+
+test('demo thermostat saves current and target temperatures separately', async ({ page }) => {
+  await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
+  await page.getByRole('button', { name: 'Карточка', exact: true }).click()
+  await page.getByRole('tab', { name: 'Привязка' }).click()
+  await page.getByRole('combobox', { name: 'Источник' }).click()
+  await page.getByRole('option', { name: 'Демонстрация', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Тип устройства' }).click()
+  await page.getByRole('option', { name: 'Термостат', exact: true }).click()
+  await page.getByLabel('Текущая температура, °C', { exact: true }).fill('19.7')
+  await page.getByLabel('Начальная целевая температура, °C', { exact: true }).fill('22.5')
+  await page.getByRole('button', { name: 'Сохранить и передать' }).click()
+  const card = await page.evaluate(() => (window as unknown as { commands: { action: string; profile: { cards: WidgetCard[] } }[] })
+    .commands.findLast(command => command.action === 'profileSave')?.profile.cards.at(-1))
+  expect(card).toMatchObject({ kind: 'climate', thermostat: { current: 19.7, target: 22.5 }, min: 10, max: 35, step: 0.5, unit: '°C' })
+})
+
+test('long card names fit the inspector and remain readable in the startup dropdown', async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 760 })
+  await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
+  await page.getByRole('button', { name: 'Карточка', exact: true }).click()
+  const name = 'W'.repeat(48)
+  await page.getByLabel('Переименовать карточку').fill(name)
+  await page.getByLabel('Переименовать карточку').press('Enter')
+  const heading = page.getByRole('heading', { name })
+  expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  const startup = page.getByRole('combobox', { name: 'Стартовый экран' })
+  await startup.click()
+  const option = page.getByRole('option', { name })
+  expect(await option.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await option.click()
+  await expect(startup).toHaveAttribute('title', name)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(820)
+})
+
+test('media emoji rows are bounded RGB565 images and plain rows fall back to text', async ({ page }) => {
+  const rows = await page.evaluate(() => {
+    const renderer = (window as unknown as { renderMediaRows: (title: string, artist: string) => (string | null)[] }).renderMediaRows
+    const samples = renderer('👩‍💻 Живой концерт', '🎵 Музыкант')
+    const blank = renderer('Обычный трек', 'Исполнитель')
+    return { blank, rows: samples.map(row => {
+      const pixels = atob(row ?? '')
+      let colors = 0
+      for (let index = 0; index < pixels.length; index += 2) {
+        const value = (pixels.charCodeAt(index) << 8) | pixels.charCodeAt(index + 1)
+        const rgb = [((value >>> 11) & 31) * 255 / 31, ((value >>> 5) & 63) * 255 / 63, (value & 31) * 255 / 31]
+        if (Math.max(...rgb) - Math.min(...rgb) > 24) colors++
+      }
+      return { bytes: pixels.length, colors }
+    }) }
+  })
+  expect(rows.blank).toEqual([null, null])
+  expect(rows.rows.map(row => row.bytes)).toEqual([12480, 12096])
+  if (process.platform === 'win32') for (const row of rows.rows) expect(row.colors).toBeGreaterThan(20)
 })
 
 test('battery indicator uses device telemetry and clears on disconnect', async ({page})=>{

@@ -9,7 +9,11 @@ namespace Waveshare.Core;
 
 public sealed record WidgetCard(string Id, string Parent = "", string Kind = "media", string Name = "Мультимедиа",
     string Icon = "music", string Device = "", string Control = "", double Min = 0, double Max = 100,
-    double Step = 1, string Unit = "%", string Color = "", WidgetMqttBinding? Mqtt = null, double? StepPercent = null, string? OffColor = null, string? OffIcon = null, string? ArtData = null, string? OffArtData = null, string? MediaTap = null, string? MediaHold = null, AliceBinding? Alice = null, bool? DemoInitialOn = null);
+    double Step = 1, string Unit = "%", string Color = "", WidgetMqttBinding? Mqtt = null, double? StepPercent = null, string? OffColor = null, string? OffIcon = null, string? ArtData = null, string? OffArtData = null, string? MediaTap = null, string? MediaHold = null, AliceBinding? Alice = null, bool? DemoInitialOn = null, WidgetSensor? Sensor = null, int? DemoBrightness = null, DemoThermostat? Thermostat = null);
+
+public sealed record DemoThermostat(double Current, double Target);
+
+public sealed record WidgetSensor(int Decimals = 1, string? DemoValue = null, bool? Scale = null);
 
 public sealed record AliceProperty(string Type, string Instance, string Unit = "");
 
@@ -153,9 +157,18 @@ public sealed record WidgetProfile(string Room, string Start, IReadOnlyList<Widg
                 (card.Mqtt is null && card.Step > card.Max - card.Min))
                 throw new InvalidDataException($"Card '{card.Id}' needs finite min < max and a positive step no larger than the range.");
             CheckPercent(card.StepPercent);
-            if (card.DemoInitialOn.HasValue && (card.Kind != "light" || card.Mqtt != null || card.Alice != null ||
+            if ((card.DemoInitialOn.HasValue || card.DemoBrightness.HasValue) && (card.Kind != "light" || card.Mqtt != null || card.Alice != null ||
                 card.Device.Length != 0 || card.Control.Length != 0))
                 throw new InvalidDataException("Демонстрационная карточка должна иметь локальное управление.");
+            if (card.DemoBrightness is { } brightness && (brightness is < 0 or > 100 || card.DemoInitialOn.HasValue ||
+                card.Min != 0 || card.Max != 100))
+                throw new InvalidDataException("Начальная яркость демо-светильника должна быть от 0 до 100 %.");
+            if (card.Thermostat is { } thermostat && (card.Kind != "climate" || card.Sensor != null ||
+                card.DemoInitialOn.HasValue || card.DemoBrightness.HasValue || card.Alice != null || card.Mqtt != null ||
+                card.Device.Length != 0 || card.Control.Length != 0 || card.Min != 10 || card.Max != 35 || card.Step != 0.5 ||
+                !double.IsFinite(thermostat.Current) || thermostat.Current is < -80 or > 80 ||
+                !double.IsFinite(thermostat.Target) || thermostat.Target is < 10 or > 35 || thermostat.Target * 2 % 1 != 0))
+                throw new InvalidDataException("Проверьте показания демо-термостата. Цель задаётся от 10 до 35 °C с шагом 0,5 °C.");
             if (card.Alice is { } alice)
             {
                 if (card.Kind != "light" || card.Mqtt != null || card.Device.Length != 0 || card.Control.Length != 0)
@@ -176,6 +189,23 @@ public sealed record WidgetProfile(string Room, string Start, IReadOnlyList<Widg
                 }
                 if (alice.Range == null && !alice.Toggle && alice.HoldScenario == null && alice.TapCommand == null && alice.Property == null && alice.StatusOnly != true)
                     throw new InvalidDataException("Выберите действие для карточки Алисы.");
+            }
+            if (card.Sensor is { } readout)
+            {
+                CheckText(readout.DemoValue ?? "", 0, 64, "Демонстрационное показание");
+                var validSource = card.Alice is { } source
+                    ? (source.Property != null || source.StatusOnly == true) && source.Range == null &&
+                      !source.Toggle && source.TapCommand == null && source.HoldScenario == null && readout.DemoValue == null
+                    : card.Mqtt is { } channel
+                        ? !string.IsNullOrWhiteSpace(channel.RangeState) && string.IsNullOrEmpty(channel.RangeCommand) &&
+                          channel.ControlType != "switch" && channel.TapMode is null or "none" &&
+                          string.IsNullOrEmpty(channel.HoldTopic) && readout.DemoValue == null
+                        : !string.IsNullOrWhiteSpace(readout.DemoValue);
+                if (card.Kind != "light" || card.Device.Length != 0 || card.Control.Length != 0 ||
+                    card.DemoInitialOn.HasValue || card.DemoBrightness.HasValue || readout.Decimals is < 0 or > 3 || !validSource)
+                    throw new InvalidDataException($"«{card.Name}» — проверьте источник показания датчика.");
+                if (readout.Scale == true && card.Alice is { } sensorAlice && sensorAlice.Property?.Type != "float")
+                    throw new InvalidDataException($"«{card.Name}» — шкала доступна для числового свойства.");
             }
             if (card.Mqtt is { } mqtt) CheckMqtt(card, mqtt);
         }

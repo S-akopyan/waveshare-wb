@@ -6,6 +6,8 @@
 #include <string.h>
 #include <esp_heap_caps.h>
 #include <esp_timer.h>
+#include <mbedtls/base64.h>
+#include <ctype.h>
 
 LV_FONT_DECLARE(media_font_18);
 static lv_obj_t *viewport, *content, *outgoing, *titleLabel[2], *artistLabel[2];
@@ -23,6 +25,40 @@ static bool snapshotsAvailable, snapshotDirty = true, snapshotReady;
 static uint32_t snapshotCount, snapshotUs, snapshotErrors;
 static int swipeDirection = 1, animationDirection = 1;
 static uint32_t swipeAt, animationCount;
+static constexpr uint16_t mediaRowWidth[] = {260, 252};
+static constexpr uint16_t mediaRowHeight = 24;
+static constexpr int mediaRowY[] = {238, 264};
+static char currentMetadataKey[17];
+static struct TextRow {
+  lv_obj_t *image;
+  lv_img_dsc_t descriptor;
+  uint8_t *pixels;
+  char transfer[33];
+  size_t received;
+  unsigned colors;
+  bool ready;
+} textRows[2];
+static bool token(const char *value, size_t length)
+{
+  if (!value || strlen(value) != length) return false;
+  for (size_t i = 0; i < length; i++) if (!isxdigit((unsigned char)value[i])) return false;
+  return true;
+}
+static void setMetadataKey(const char *key)
+{
+  if (!token(key,16)) key = "";
+  if (!strcmp(currentMetadataKey,key)) return;
+  strlcpy(currentMetadataKey,key,sizeof(currentMetadataKey));
+  for (auto &row : textRows) {
+    lv_obj_add_flag(row.image,LV_OBJ_FLAG_HIDDEN);
+    lv_img_cache_invalidate_src(&row.descriptor);
+    lv_img_set_src(row.image,nullptr);
+    free(row.pixels);
+    row.pixels = nullptr; row.received = 0; row.transfer[0] = 0; row.colors = 0; row.ready = false;
+    row.descriptor.data = nullptr;
+  }
+  snapshotDirty = true;
+}
 
 static void copyText(char *destination, size_t capacity, const char *source)
 {
@@ -35,6 +71,13 @@ static void textVisibility(int slot, bool visible)
 {
   auto flag = visible ? lv_obj_clear_flag : lv_obj_add_flag;
   flag(titleLabel[slot], LV_OBJ_FLAG_HIDDEN); flag(artistLabel[slot], LV_OBJ_FLAG_HIDDEN);
+  if (slot == 0) for (int i = 0; i < 2; i++) {
+    auto &row = textRows[i];
+    if (visible && row.ready) {
+      lv_obj_clear_flag(row.image,LV_OBJ_FLAG_HIDDEN);
+      lv_obj_add_flag(i ? artistLabel[0] : titleLabel[0],LV_OBJ_FLAG_HIDDEN);
+    } else lv_obj_add_flag(row.image,LV_OBJ_FLAG_HIDDEN);
+  }
 }
 static void frame(void *, int32_t progress)
 {
@@ -79,7 +122,8 @@ static bool ensureCurrentSnapshot()
 static void showMetadata()
 {
   bool master = !strcmp(displayed, "master");
-  if (lv_obj_has_flag(titleLabel[0], LV_OBJ_FLAG_HIDDEN) == master) snapshotDirty = true;
+  auto *title = textRows[0].ready ? textRows[0].image : titleLabel[0];
+  if (lv_obj_has_flag(title, LV_OBJ_FLAG_HIDDEN) == master) snapshotDirty = true;
   textVisibility(0, master);
   if (!master) return;
   if (strcmp(lv_label_get_text(titleLabel[0]), pendingTitle)) { lv_label_set_text(titleLabel[0], pendingTitle); snapshotDirty = true; }
@@ -104,13 +148,18 @@ void mediaViewBegin(lv_obj_t *parent)
     lv_obj_t *labels[] = {titleLabel[i], artistLabel[i]};
     for (int j = 0; j < 2; j++)
     {
-      lv_obj_set_size(labels[j], j ? 252 : 260, 24);
-      lv_obj_align(labels[j], LV_ALIGN_TOP_MID, 0, j ? 264 : 238);
+      lv_obj_set_size(labels[j], mediaRowWidth[j], mediaRowHeight);
+      lv_obj_align(labels[j], LV_ALIGN_TOP_MID, 0, mediaRowY[j]);
       lv_label_set_long_mode(labels[j], LV_LABEL_LONG_DOT);
       lv_obj_set_style_text_align(labels[j], LV_TEXT_ALIGN_CENTER, 0);
       lv_obj_set_style_text_font(labels[j], &media_font_18, 0);
       lv_obj_set_style_text_color(labels[j], lv_color_hex(j ? 0xA1A1AA : 0xFAFAFA), 0);
       lv_label_set_text(labels[j], ""); lv_obj_clear_flag(labels[j], LV_OBJ_FLAG_CLICKABLE);
+    }
+    if (i == 0) for (int j = 0; j < 2; j++) {
+      textRows[j].image = lv_img_create(content);
+      lv_obj_remove_style_all(textRows[j].image);
+      lv_obj_clear_flag(textRows[j].image,LV_OBJ_FLAG_CLICKABLE);
     }
     textVisibility(i, false);
   }
@@ -163,14 +212,68 @@ void mediaViewVolume(const char *id, int value, bool muted)
     }
   }
 }
-void mediaViewState(const char *id, const char *title, const char *artist, const char *playback)
+void mediaViewState(const char *id, const char *title, const char *artist, const char *playback, const char *metadataKey)
 {
   strlcpy(pendingId, id, sizeof(pendingId));
   bool closed = !strcmp(playback, "Closed");
+  setMetadataKey(closed ? "" : metadataKey);
   copyText(pendingTitle, sizeof(pendingTitle), closed ? "Ничего не играет" : (title[0] ? title : "Без названия"));
   copyText(pendingArtist, sizeof(pendingArtist), closed ? "" : artist);
   // Heartbeats refresh text in place; selecting a new source waits for its icon.
   if (!strcmp(displayed, pendingId)) showMetadata();
+}
+bool mediaViewReceiveText(cJSON *message, bool wifi)
+{
+  auto item = [message](const char *key) { return cJSON_GetObjectItemCaseSensitive(message,key); };
+  const auto *type = cJSON_GetStringValue(item("type"));
+  if (!type || strcmp(type,"media_text")) return false;
+  const auto *key = cJSON_GetStringValue(item("key"));
+  const auto *transfer = cJSON_GetStringValue(item("transfer"));
+  const auto *data = cJSON_GetStringValue(item("data"));
+  const auto *rowIndex = item("row");
+  const auto *offset = item("offset");
+  if (!key || !*currentMetadataKey || strcmp(key,currentMetadataKey) || !token(transfer,32) || !data ||
+      !cJSON_IsNumber(rowIndex) || rowIndex->valuedouble != rowIndex->valueint || rowIndex->valueint < 0 || rowIndex->valueint > 1 ||
+      !cJSON_IsNumber(offset) || offset->valuedouble != offset->valueint || offset->valueint < 0) return true;
+  const int index = rowIndex->valueint;
+  auto &row = textRows[index];
+  auto acknowledge = [wifi,transfer]() {
+    char reply[100];
+    snprintf(reply,sizeof(reply),"{\"type\":\"media_text_ack\",\"version\":1,\"transfer\":\"%s\"}",transfer);
+    if (wifi) networkSend(reply); else Serial.println(reply);
+  };
+  if (row.ready) {
+    if (offset->valueint == 0) acknowledge();
+    return true;
+  }
+  const size_t bytes = mediaRowWidth[index] * mediaRowHeight * 2;
+  const size_t encoded = strlen(data);
+  if (!encoded || encoded > 1024 || offset->valueint >= (int)bytes) return true;
+  if (offset->valueint == 0) {
+    if (!row.pixels) row.pixels = (uint8_t *)heap_caps_malloc(bytes,MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    strlcpy(row.transfer,transfer,sizeof(row.transfer)); row.received = 0;
+  }
+  if (!row.pixels || strcmp(row.transfer,transfer) || (size_t)offset->valueint != row.received) return true;
+  size_t decoded = 0;
+  const size_t capacity = min((size_t)768,bytes-row.received);
+  if (mbedtls_base64_decode(row.pixels+row.received,capacity,&decoded,(const unsigned char *)data,encoded) || !decoded) return true;
+  row.received += decoded;
+  if (row.received != bytes) return true;
+  for (size_t i = 0; i < bytes; i += 2) {
+    const uint16_t pixel = (row.pixels[i] << 8) | row.pixels[i+1];
+    const int r = ((pixel >> 11) & 31) * 255 / 31, g = ((pixel >> 5) & 63) * 255 / 63, b = (pixel & 31) * 255 / 31;
+    if (max(max(r,g),b)-min(min(r,g),b) > 24) row.colors++;
+  }
+  row.descriptor.header.cf = LV_IMG_CF_TRUE_COLOR;
+  row.descriptor.header.w = mediaRowWidth[index]; row.descriptor.header.h = mediaRowHeight;
+  row.descriptor.data_size = bytes; row.descriptor.data = row.pixels;
+  lv_img_set_src(row.image,&row.descriptor);
+  lv_obj_align(row.image,LV_ALIGN_TOP_MID,0,mediaRowY[index]);
+  row.ready = true;
+  snapshotDirty = true;
+  if (!strcmp(displayed,pendingId)) showMetadata();
+  acknowledge();
+  return true;
 }
 void mediaViewSwipe(int direction) { swipeDirection = direction < 0 ? -1 : 1; swipeAt = millis(); }
 bool mediaViewCapture()
@@ -265,4 +368,9 @@ void mediaViewDiagnostics(cJSON *root)
   cJSON_AddBoolToObject(root, "masterMetadataVisible", !strcmp(displayed, "master"));
   cJSON_AddStringToObject(root, "masterTitle", lv_label_get_text(titleLabel[0]));
   cJSON_AddStringToObject(root, "masterArtist", lv_label_get_text(artistLabel[0]));
+  cJSON_AddNumberToObject(root,"mediaTextRows",textRows[0].ready + textRows[1].ready);
+  cJSON_AddNumberToObject(root,"mediaTextBytes",(textRows[0].pixels ? mediaRowWidth[0]*mediaRowHeight*2 : 0) +
+                         (textRows[1].pixels ? mediaRowWidth[1]*mediaRowHeight*2 : 0));
+  cJSON_AddNumberToObject(root,"mediaTitleColorPixels",textRows[0].colors);
+  cJSON_AddNumberToObject(root,"mediaArtistColorPixels",textRows[1].colors);
 }

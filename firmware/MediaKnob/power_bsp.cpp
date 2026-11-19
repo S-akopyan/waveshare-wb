@@ -7,14 +7,32 @@
 #include <Preferences.h>
 #include <driver/i2c.h>
 #include <driver/ledc.h>
+#include <freertos/semphr.h>
 
 static Preferences settings;
 static PowerInputPolicy input = {};
 static bool ready, enabled = true, available, changed;
 static int savedBrightness = 78;
 static uint32_t effectAt, effectCount;
-static uint8_t statusRegister, feedbackRegister, control3Register, modeRegister, libraryRegister;
+static HapticCue lastCue = HapticCue::Tap;
+static uint8_t statusRegister, feedbackRegister, control2Register, control3Register, modeRegister, libraryRegister;
 static bool effectPlayed, panelControlOk;
+static bool bootDisplayRevealed;
+static uint32_t bootFadeAt, bootBacklightOnUs, bootFadeDoneUs;
+static constexpr uint32_t bootFadeDurationMs = 180;
+static constexpr uint32_t bootHapticLimitMs = 3000, bootHapticSampleMs = 1000;
+static constexpr uint8_t hapticModeReg = 0x01, hapticRtpReg = 0x02;
+static constexpr uint8_t hapticFeedbackReg = 0x1a, hapticControl2Reg = 0x1c, hapticControl3Reg = 0x1d;
+static constexpr uint8_t hapticLraPeriodReg = 0x22;
+static constexpr uint8_t hapticLibraryReg = 0x03, hapticLraLibrary = 6, hapticGoReg = 0x0c;
+static constexpr uint8_t hapticRtpMode = 0x05, hapticRtpUnsigned = 0x08, hapticFullScale = 0xff;
+static constexpr uint8_t hapticSelectLra = 0x80, hapticBidirectional = 0x80, hapticLraOpenLoop = 0x01, hapticErmOpenLoop = 0x20;
+static StaticSemaphore_t bootHapticMutexBuffer;
+static SemaphoreHandle_t bootHapticMutex;
+static bool bootHapticActive;
+static uint32_t bootHapticFirstUs, bootHapticStopUs;
+static bool bootHapticHeldFullScale, bootHapticReturnedToIdle;
+static uint8_t bootHapticEarlyResonancePeriod, bootHapticResonancePeriod, bootHapticDriverStatus;
 static TickType_t busTimeout() { return pdMS_TO_TICKS(5) ? pdMS_TO_TICKS(5) : 1; }
 static bool readReg(uint8_t reg, uint8_t &value)
 { return i2c_master_write_read_device(I2C_NUM_0, 0x5a, &reg, 1, &value, 1, busTimeout()) == ESP_OK; }
@@ -22,39 +40,135 @@ static bool writeReg(uint8_t reg, uint8_t value)
 { uint8_t data[] = {reg,value}; return i2c_master_write_to_device(I2C_NUM_0, 0x5a, data, sizeof(data), busTimeout()) == ESP_OK; }
 static void initHaptics()
 {
-  // Same ERM open-loop/library-1 setup as vendor SensorDRV2605::initImpl.
   // Touch_Init already owns legacy I2C0 SDA11/SCL12; never install another bus.
   if (!readReg(0x00, statusRegister)) return;
   uint8_t id = statusRegister >> 5;
   if (id != 3 && id != 4 && id != 6 && id != 7) return;
-  if (!readReg(0x1a, feedbackRegister) || !readReg(0x1d, control3Register)) return;
+  if (!readReg(hapticFeedbackReg,feedbackRegister) || !readReg(hapticControl2Reg,control2Register) ||
+      !readReg(hapticControl3Reg,control3Register)) return;
+  const uint8_t openLoopBits = hapticLraOpenLoop | hapticErmOpenLoop;
   const uint8_t config[][2] = {{0x0c,0},{0x01,0},{0x02,0},{0x04,0},{0x05,0},{0x0d,0},{0x0e,0},{0x0f,0},{0x10,0},{0x13,0x64},
-    {0x1a,(uint8_t)(feedbackRegister & 0x7f)},{0x1d,(uint8_t)(control3Register | 0x20)},{0x03,1}};
+    {hapticFeedbackReg,(uint8_t)(feedbackRegister | hapticSelectLra)},
+    {hapticControl2Reg,(uint8_t)(control2Register | hapticBidirectional)},
+    {hapticControl3Reg,(uint8_t)(control3Register & ~(openLoopBits | hapticRtpUnsigned))},
+    {hapticLibraryReg,hapticLraLibrary}};
   for (const auto &entry : config) if (!writeReg(entry[0], entry[1])) return;
   if (!readReg(0x1a, feedbackRegister) || !readReg(0x1d, control3Register) ||
-      !readReg(0x01, modeRegister) || !readReg(0x03, libraryRegister)) return;
-  available = !(feedbackRegister & 0x80) && (control3Register & 0x20) && modeRegister == 0 && libraryRegister == 1;
+      !readReg(hapticControl2Reg,control2Register) || !readReg(0x01, modeRegister) || !readReg(0x03, libraryRegister)) return;
+  available = (feedbackRegister & hapticSelectLra) && (control2Register & hapticBidirectional) &&
+    !(control3Register & (openLoopBits | hapticRtpUnsigned)) && modeRegister == 0 && libraryRegister == hapticLraLibrary;
 }
-void powerHaptic(uint8_t effect)
+static bool playHaptic(uint8_t effect)
 {
-  if (!ready || !enabled || !available || (effectPlayed && (uint32_t)(millis() - effectAt) < 60)) return;
   uint8_t waveform[] = {0x04,effect,0};
-  if (!writeReg(0x0c, 0) || i2c_master_write_to_device(I2C_NUM_0, 0x5a, waveform, sizeof(waveform), busTimeout()) != ESP_OK || !writeReg(0x0c, 1))
-  { available = false; changed = true; return; }
-  effectAt = millis(); effectCount++; effectPlayed = true;
+  return i2c_master_write_to_device(I2C_NUM_0, 0x5a, waveform, sizeof(waveform), busTimeout()) == ESP_OK &&
+    writeReg(hapticGoReg, 1);
+}
+static bool startBootHaptics()
+{
+  // Waveshare's actuator is wired to LRA_P/LRA_N. Select closed-loop
+  // resonance tracking and keep the board's rated voltage and clamp.
+  return writeReg(hapticFeedbackReg,feedbackRegister | hapticSelectLra) &&
+    writeReg(hapticControl2Reg,control2Register & ~hapticBidirectional) &&
+    writeReg(hapticControl3Reg,(control3Register & ~hapticLraOpenLoop) | hapticRtpUnsigned) &&
+    writeReg(hapticRtpReg,0) && writeReg(hapticModeReg,hapticRtpMode) &&
+    writeReg(hapticRtpReg,hapticFullScale);
+}
+static void endBootHapticsLocked()
+{
+  if (!bootHapticActive) return;
+  uint8_t mode, amplitude;
+  const bool fullScale = readReg(hapticModeReg,mode) && mode == hapticRtpMode &&
+    readReg(hapticRtpReg,amplitude) && amplitude == hapticFullScale;
+  if (fullScale) {
+    readReg(hapticLraPeriodReg,bootHapticResonancePeriod);
+    readReg(0x00,bootHapticDriverStatus);
+  }
+  const bool resetInput = writeReg(hapticRtpReg,0) || writeReg(hapticRtpReg,0);
+  const bool restoredMode = writeReg(hapticModeReg,0) || writeReg(hapticModeReg,0);
+  if (resetInput && restoredMode) {
+    bootHapticActive = false;
+    bootHapticHeldFullScale = fullScale;
+    const bool feedbackRestored = writeReg(hapticFeedbackReg,feedbackRegister);
+    const bool control2Restored = writeReg(hapticControl2Reg,control2Register);
+    const bool control3Restored = writeReg(hapticControl3Reg,control3Register);
+    bootHapticReturnedToIdle = feedbackRestored && control2Restored && control3Restored &&
+      readReg(hapticModeReg,mode) && mode == 0 &&
+      readReg(hapticRtpReg,amplitude) && amplitude == 0;
+    bootHapticStopUs = (uint32_t)esp_timer_get_time();
+  }
+}
+static void stopBootHaptics()
+{
+  if (!bootHapticMutex) return;
+  xSemaphoreTake(bootHapticMutex,portMAX_DELAY);
+  endBootHapticsLocked();
+  xSemaphoreGive(bootHapticMutex);
+}
+static void bootHapticsTask(void *)
+{
+  xSemaphoreTake(bootHapticMutex,portMAX_DELAY);
+  if (bootHapticActive) {
+    if (startBootHaptics()) bootHapticFirstUs = (uint32_t)esp_timer_get_time();
+    else endBootHapticsLocked();
+  }
+  const bool active = bootHapticActive;
+  xSemaphoreGive(bootHapticMutex);
+  if (active) {
+    TickType_t started = xTaskGetTickCount();
+    vTaskDelayUntil(&started,pdMS_TO_TICKS(bootHapticSampleMs));
+    xSemaphoreTake(bootHapticMutex,portMAX_DELAY);
+    if (bootHapticActive && bootHapticFirstUs) readReg(hapticLraPeriodReg,bootHapticEarlyResonancePeriod);
+    xSemaphoreGive(bootHapticMutex);
+    vTaskDelayUntil(&started,pdMS_TO_TICKS(bootHapticLimitMs-bootHapticSampleMs));
+    stopBootHaptics();
+  }
+  vTaskDelete(nullptr);
+}
+void powerHaptic(HapticCue cue)
+{
+  const uint32_t minGap = (cue == HapticCue::Ring || lastCue == HapticCue::Ring) ? 80 : 60;
+  if (!ready || !bootDisplayRevealed || !enabled || !available || (effectPlayed && (uint32_t)(millis() - effectAt) < minGap)) return;
+  uint8_t go;
+  if (!readReg(hapticGoReg,go)) { available = false; changed = true; return; }
+  if (go & 1) return;
+  if (!playHaptic(static_cast<uint8_t>(cue))) { available = false; changed = true; return; }
+  lastCue = cue; effectAt = millis(); effectCount++; effectPlayed = true;
 }
 static void setSleeping(bool sleeping)
 {
   // No ESP deep sleep: networking, OTA, touch polling and MQTT stay active.
   input.sleeping = sleeping;
   if (sleeping) setUpdutySubdivide(0);
-  panelControlOk = lcd_set_display_sleep(sleeping);
+  panelControlOk = bootDisplayRevealed && lcd_set_display_sleep(sleeping);
   if (!sleeping)
   {
-    setUpdutySubdivide((savedBrightness * 255 + 50) / 100);
-    lv_obj_invalidate(lv_scr_act()); powerHaptic(10);
+    if (bootFadeDoneUs) setUpdutySubdivide((savedBrightness * 255 + 50) / 100);
+    lv_obj_invalidate(lv_scr_act()); powerHaptic(HapticCue::Wake);
   }
   changed = true;
+}
+static void revealBootDisplay()
+{
+  if (bootFadeDoneUs || input.sleeping) return;
+  if (!bootDisplayRevealed) {
+    if (!lcd_reveal_boot_frame()) return;
+    stopBootHaptics();
+    bootDisplayRevealed = panelControlOk = true;
+    input.lastInput = bootFadeAt = millis();
+  }
+  const uint32_t elapsed = min((uint32_t)(millis() - bootFadeAt),bootFadeDurationMs);
+  const uint32_t target = (savedBrightness * 255 + 50) / 100;
+  const uint16_t duty = (target * elapsed) / bootFadeDurationMs;
+  setUpdutySubdivide(duty);
+  if (duty && !bootBacklightOnUs) bootBacklightOnUs = (uint32_t)esp_timer_get_time();
+  if (elapsed == bootFadeDurationMs) bootFadeDoneUs = (uint32_t)esp_timer_get_time();
+}
+void powerBlankForRestart()
+{
+  stopBootHaptics();
+  setUpdutySubdivide(0);
+  lcd_set_display_sleep(true);
 }
 void powerBegin(int brightness)
 {
@@ -67,6 +181,14 @@ void powerBegin(int brightness)
     if (powerTimeoutAllowed(seconds) && data[3] <= 1) { input.sleepSeconds = seconds; enabled = data[3] != 0; }
   }
   initHaptics(); ready = true;
+  if (enabled && available) {
+    bootHapticMutex = xSemaphoreCreateMutexStatic(&bootHapticMutexBuffer);
+    if (bootHapticMutex) {
+      bootHapticActive = true;
+      if (xTaskCreate(bootHapticsTask,"boot-haptics",2048,nullptr,2,nullptr) != pdPASS)
+        bootHapticActive = false;
+    }
+  }
 }
 extern "C" bool powerDisplaySleeping() { return ready && input.sleeping; }
 extern "C" bool powerTouchInput(bool pressed)
@@ -111,7 +233,7 @@ static void sampleBattery()
   if(percent>=0 && batteryWarningBand(percent)>warnedBand &&
      (!effectPlayed || now-effectAt>=60)){
     warnedBand=batteryWarningBand(percent);
-    powerHaptic(14);
+    powerHaptic(HapticCue::Warning);
   }
   if(percent==batteryPercent && usb==externalPower)return;
   batteryPercent=percent;externalPower=usb;changed=true;
@@ -120,6 +242,7 @@ static void sampleBattery()
 void powerLoop(bool inhibited)
 {
   if (!ready) return;
+  revealBootDisplay();
   sampleBattery();
   if (inhibited) { input.lastInput = millis(); if (input.sleeping) setSleeping(false); }
   if (powerIdleDue(input, millis(), inhibited)) setSleeping(true);
@@ -128,7 +251,7 @@ void powerSetBrightness(int brightness)
 {
   savedBrightness = brightness; input.lastInput = millis();
   if (input.sleeping) setSleeping(false);
-  else setUpdutySubdivide((brightness * 255 + 50) / 100);
+  else if (bootFadeDoneUs) setUpdutySubdivide((brightness * 255 + 50) / 100);
 }
 int powerBrightness() { return savedBrightness; }
 int powerReceive(cJSON *message)
@@ -137,7 +260,7 @@ int powerReceive(cJSON *message)
   if (!cJSON_IsString(type)) return 0;
   if (!strcmp(type->valuestring,"wake"))
   { input.lastInput = millis(); if (input.sleeping) setSleeping(false); return 1; }
-  if (!strcmp(type->valuestring,"haptic_test")) { powerHaptic(10); return 1; }
+  if (!strcmp(type->valuestring,"haptic_test")) { powerHaptic(); return 1; }
   if (strcmp(type->valuestring,"device_settings")) return 0;
   auto *seconds = cJSON_GetObjectItemCaseSensitive(message,"sleepSeconds");
   auto *haptics = cJSON_GetObjectItemCaseSensitive(message,"hapticsEnabled");
@@ -146,7 +269,10 @@ int powerReceive(cJSON *message)
   uint8_t data[] = {1,(uint8_t)seconds->valueint,(uint8_t)(seconds->valueint >> 8),(uint8_t)cJSON_IsTrue(haptics)};
   if (settings.putBytes("power", data, sizeof(data)) != sizeof(data)) return -1;
   input.sleepSeconds = seconds->valueint; enabled = cJSON_IsTrue(haptics);
-  if (!enabled && available && !writeReg(0x0c,0)) available = false;
+  if (!enabled) {
+    stopBootHaptics();
+    if (available && !writeReg(0x0c,0)) available = false;
+  }
   if (!input.sleepSeconds && input.sleeping) { input.lastInput = millis(); setSleeping(false); }
   return 1;
 }
@@ -165,9 +291,30 @@ void powerDiagnostics(cJSON *root)
   powerAddState(root);
   cJSON_AddNumberToObject(root,"batteryMillivolts",batteryMv);
   cJSON_AddNumberToObject(root,"displayPwm",ledc_get_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_1));
+  cJSON_AddNumberToObject(root,"bootBacklightOnUs",bootBacklightOnUs);
+  cJSON_AddNumberToObject(root,"bootFadeDoneUs",bootFadeDoneUs);
+  if (bootHapticMutex) {
+    xSemaphoreTake(bootHapticMutex,portMAX_DELAY);
+    const uint32_t first = bootHapticFirstUs, stopped = bootHapticStopUs;
+    const bool fullScale = bootHapticHeldFullScale, idle = bootHapticReturnedToIdle;
+    const uint8_t earlyPeriod = bootHapticEarlyResonancePeriod, period = bootHapticResonancePeriod, status = bootHapticDriverStatus;
+    xSemaphoreGive(bootHapticMutex);
+    cJSON_AddNumberToObject(root,"bootHapticRtpAmplitude",hapticFullScale);
+    cJSON_AddNumberToObject(root,"bootHapticLraPeriodEarly",earlyPeriod);
+    cJSON_AddNumberToObject(root,"bootHapticLraPeriod",period);
+    cJSON_AddNumberToObject(root,"bootHapticDriverStatus",status);
+    cJSON_AddNumberToObject(root,"bootHapticFirstUs",first);
+    cJSON_AddNumberToObject(root,"bootHapticStopUs",stopped);
+    cJSON_AddBoolToObject(root,"bootHapticHeldFullScale",fullScale);
+    cJSON_AddBoolToObject(root,"bootHapticReturnedToIdle",idle);
+  }
   cJSON_AddNumberToObject(root,"lastInput",input.lastInput);
   cJSON_AddNumberToObject(root,"hapticEffectCount",effectCount);
+  cJSON_AddNumberToObject(root,"hapticLastEffect",effectPlayed ? static_cast<uint8_t>(lastCue) : 0);
+  cJSON_AddNumberToObject(root,"hapticControl2",control2Register);
   cJSON_AddNumberToObject(root,"hapticLastEffectAt",effectAt);
+  uint8_t go;
+  if (available && readReg(hapticGoReg,go)) cJSON_AddBoolToObject(root,"hapticBusy",go & 1);
   cJSON_AddNumberToObject(root,"hapticStatus",statusRegister);
   cJSON_AddNumberToObject(root,"hapticFeedback",feedbackRegister);
   cJSON_AddNumberToObject(root,"hapticControl3",control3Register);

@@ -99,5 +99,12 @@ public sealed class WebDashboard : UserControl
         await using var stream = File.Create(path);
         await view.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
     }
+    public async Task<string?[]> RenderMediaRowsAsync(string title, string artist)
+    {
+        if (!ready || IsDisposed || view.CoreWebView2 is null) return [];
+        var args = JsonSerializer.Serialize(new[] { title, artist });
+        var result = await view.CoreWebView2.ExecuteScriptAsync($"window.renderMediaRows?.(...{args}) ?? []");
+        return JsonSerializer.Deserialize<string?[]>(result) ?? [];
+    }
     public async Task<string> InspectAsync() => await view.CoreWebView2.ExecuteScriptAsync("JSON.stringify({title:document.title,cards:document.querySelectorAll('[data-channel]').length,settingsButton:!!document.querySelector('[data-testid=settings-button]'),text:document.body.innerText})");
 }

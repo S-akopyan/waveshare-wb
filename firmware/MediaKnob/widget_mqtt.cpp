@@ -52,8 +52,9 @@ static void received(char *incomingTopic, byte *payload, unsigned int length)
   if (memchr(text, 0, length)) return;
   char *end; errno = 0;
   double value = strtod(text, &end);
+  const bool consumed = end != text;
   while (*end == ' ' || *end == '\r' || *end == '\n' || *end == '\t') end++;
-  const bool numeric = end != text && !*end && !errno && isfinite(value);
+  const bool numeric = consumed && !*end && !errno && isfinite(value);
   for (int i = 0; i < active->profile.count; i++)
   {
     const auto &card = active->profile.cards[i];
@@ -61,6 +62,12 @@ static void received(char *incomingTopic, byte *payload, unsigned int length)
     if (!strcmp(stateTopic(card, buffer), incomingTopic))
     {
       WidgetMqttEvent event = { active->generation, i, numeric, numeric ? value : 0 };
+      if (card.sensor) {
+        event.property = true;
+        event.numericReading = numeric;
+        event.available = numeric || (length > 0 && length <= 64);
+        if (event.available && !numeric) strlcpy(event.readout, text, sizeof(event.readout));
+      }
       xQueueSend(events, &event, 0);
     }
     if (card.mqtt.tap == WidgetTapMode::Toggle && !card.mqtt.commandState && !strcmp(card.mqtt.tapState, incomingTopic))
@@ -124,6 +131,7 @@ static void mqttWorker(void *)
           command.index < 0 || command.index >= active->profile.count) continue;
       const auto &card = active->profile.cards[command.index];
       const auto &mqtt = card.mqtt;
+      if (card.sensor) continue;
       char legacyTopic[228], number[40];
       const char *target = nullptr, *value = nullptr;
       if (command.action == WidgetMqttAction::Number && isfinite(command.value))

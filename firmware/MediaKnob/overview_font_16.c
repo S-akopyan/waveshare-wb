@@ -10,6 +10,8 @@
 #include "lvgl.h"
 #endif
 
+LV_FONT_DECLARE(widget_units_font_18);
+
 #ifndef OVERVIEW_FONT_16
 #define OVERVIEW_FONT_16 1
 #endif
@@ -3277,7 +3279,7 @@ lv_font_t overview_font_16 = {
 #endif
     .dsc = &font_dsc,          /*The custom font data. Will be accessed by `get_glyph_bitmap/dsc` */
 #if LV_VERSION_CHECK(8, 2, 0) || LVGL_VERSION_MAJOR >= 9
-    .fallback = NULL,
+    .fallback = &widget_units_font_18,
 #endif
     .user_data = NULL,
 };

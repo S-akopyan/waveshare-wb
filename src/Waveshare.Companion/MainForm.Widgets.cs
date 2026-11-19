@@ -162,6 +162,14 @@ public sealed partial class MainForm
             throw new IOException("Для демонстрационных карточек обновите прошивку до 0.19.3.");
         if (version < new Version(0,19,11) && widgetProfile.OverviewTextSize.HasValue)
             throw new IOException("Для настройки размера подписей обновите прошивку до 0.19.11.");
+        if (version < new Version(0,19,12) && widgetProfile.Cards.Any(c => c.Sensor != null))
+            throw new IOException("Для карточек датчиков обновите прошивку до 0.19.12.");
+        if (version < new Version(0,19,13) && widgetProfile.Cards.Any(c => c.Sensor?.Scale == true))
+            throw new IOException("Для шкал датчиков обновите прошивку до 0.19.13.");
+        if (version < new Version(0,19,15) && widgetProfile.Cards.Any(c => c.DemoBrightness.HasValue))
+            throw new IOException("Для диммируемых демо-светильников обновите прошивку до 0.19.15.");
+        if (version < new Version(0,19,16) && widgetProfile.Cards.Any(c => c.Thermostat != null))
+            throw new IOException("Для демонстрационных термостатов обновите прошивку до 0.19.16.");
         if (version < new Version(0,16,15) && widgetProfile.Cards.Any(c => c.Mqtt?.CommandState==true || c.Kind=="media" && (c.MediaTap!=null || c.MediaHold!=null || c.OffIcon!=null || c.OffArtData!=null || c.OffColor!=null)))
             throw new IOException("Для настройки состояний мультимедиа обновите прошивку до 0.16.15.");
         if (version < new Version(0,16,14) && widgetProfile.Cards.Any(c => c.Mqtt?.ControlType != null))

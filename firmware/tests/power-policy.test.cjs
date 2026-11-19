@@ -37,4 +37,37 @@ const implementation=fs.readFileSync(path.join(__dirname,'../MediaKnob/power_bsp
 assert.match(implementation,/input\.sleepSeconds = 30/,'default sleep is30s');
 assert.doesNotMatch(implementation,/Wire\.begin|i2c_driver_install|i2c_new_master_bus/);
 assert.match(implementation,/i2c_master_write_read_device\(I2C_NUM_0, 0x5a/);
+assert.match(implementation,/hapticLraLibrary = 6/,'interface effects use the LRA library');
+assert.match(implementation,/cue == HapticCue::Ring \|\| lastCue == HapticCue::Ring\) \? 80 : 60/,'fast ring input leaves a longer gap between short effects');
+assert.match(implementation,/if \(go & 1\) return;\s*if \(!playHaptic/,'rapid input does not restart an active effect');
+assert.match(main,/combined != 0 && widgetRotationEnabled\(\)\) powerHaptic\(HapticCue::Ring\)/,'ring input selects the short ring cue');
+assert.match(main,/if \(widgetSwipe\(direction\)\) \{ powerHaptic\(HapticCue::Swipe\)/,'card swipes select their own cue');
+const effectBody=implementation.match(/void powerHaptic\(HapticCue cue\)\s*\{([\s\S]*?)\n\}/)[1]
+  .replace(/const uint32_t/g,'const')
+  .replace(/\(uint32_t\)\(millis\(\) - effectAt\)/g,'((millis() - effectAt) >>> 0)')
+  .replace(/uint8_t go;/g,'let go;')
+  .replace(/readReg\(hapticGoReg,go\)/g,'((go = readGo()) !== null)')
+  .replace(/HapticCue::/g,'HapticCue.')
+  .replace(/static_cast<uint8_t>\(cue\)/g,'cue');
+const interfaceEffect=new Function('env','cue','with(env) {'+effectBody+'}');
+const effectState={ready:true,bootDisplayRevealed:true,enabled:true,available:true,changed:false,
+  effectPlayed:false,effectAt:0,effectCount:0,lastCue:1,now:100,driverBusy:false,
+  HapticCue:{Ring:25},millis:()=>effectState.now,readGo:()=>Number(effectState.driverBusy),
+  playHaptic:()=>true};
+interfaceEffect(effectState,25);
+assert.equal(effectState.effectCount,1);
+for (let now=101;now<180;now++) { effectState.now=now; interfaceEffect(effectState,25); }
+assert.equal(effectState.effectCount,1,'rapid detents leave at least 80 ms between effects');
+effectState.now=180; effectState.driverBusy=true; interfaceEffect(effectState,25);
+assert.equal(effectState.effectCount,1,'a busy driver is allowed to finish');
+effectState.now=181; effectState.driverBusy=false; interfaceEffect(effectState,25);
+assert.equal(effectState.effectCount,2);
+assert.match(main,/Touch_Init\(\);[\s\S]*?powerBegin\(displayBrightness\);\s*lcd_lvgl_Init\(\);/,'start boot haptics after I2C and before display setup');
+assert.match(implementation,/if \(enabled && available\) \{[\s\S]*?xTaskCreate\(bootHapticsTask/,'boot haptics honor the saved preference');
+assert.match(implementation,/writeReg\(hapticFeedbackReg,feedbackRegister \| hapticSelectLra\)[\s\S]*?writeReg\(hapticControl3Reg,\(control3Register & ~hapticLraOpenLoop\) \| hapticRtpUnsigned\)/,'startup selects closed-loop LRA drive');
+assert.match(implementation,/writeReg\(hapticModeReg,hapticRtpMode\) &&\s*writeReg\(hapticRtpReg,hapticFullScale\)/,'startup drives the RTP register in continuous playback mode');
+assert.match(implementation,/readReg\(hapticLraPeriodReg,bootHapticResonancePeriod\)/,'capture measured actuator resonance while still driven');
+assert.match(implementation,/const bool resetInput = writeReg\(hapticRtpReg,0\)[^;]+;\s*const bool restoredMode = writeReg\(hapticModeReg,0\)/,'boot stop silences RTP and restores normal effects');
+assert.match(implementation,/vTaskDelayUntil\(&started,pdMS_TO_TICKS\(bootHapticLimitMs-bootHapticSampleMs\)\);\s*stopBootHaptics\(\);/,'boot haptics have an independent timeout');
+assert.match(implementation,/if \(!lcd_reveal_boot_frame\(\)\) return;\s*stopBootHaptics\(\);[\s\S]*?setUpdutySubdivide\(duty\);/,'stop boot haptics before lighting the first frame');
 console.log('Power policy source tests passed: allowed/disabled timeouts, AP/OTA inhibit, held contact, complete wake contact/burst consumption, cross-input wake protection, wrap; touch polling and SPI suppression; existing legacy I2C only.');

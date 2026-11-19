@@ -235,6 +235,7 @@ public sealed partial class MainForm : Form
                     else notice.Text = "Выбранный канал недоступен.";
                     break;
                 case "icon_ack": iconDelivery.Acknowledge(command.Target!, command.Value!, command.Transfer); break;
+                case "media_text_ack": AcknowledgeMediaRow(command.Transfer); break;
                 case "volume_delta": audio.SetVolume(audio.Read().Volume + command.Delta); break;
                 case "mute": audio.ToggleMute(); break;
                 case "ping": Send(new { type = "pong", version = 1 }); break;
@@ -296,11 +297,13 @@ public sealed partial class MainForm : Form
                 iconDelivery.Select(selected.Id);
                 level = selected.Available ? selected.Volume : null;
                 muted = selected.Available ? selected.Muted : null;
-                Send(new { type = "state", version = 1, volume = level, muted, volumeColor = Convert.ToInt32(mediaColors[..6], 16), muteColor = Convert.ToInt32(mediaColors[6..], 16), title = Limit(state.Title),
-                    artist = Limit(state.Artist), playback = state.Playback, position = state.Position, duration = state.Duration,
+                UpdateMediaText();
+                Send(new { type = "state", version = 1, volume = level, muted, volumeColor = Convert.ToInt32(mediaColors[..6], 16), muteColor = Convert.ToInt32(mediaColors[6..], 16), title = mediaTitle,
+                    artist = mediaArtist, metadataKey = mediaTextKey, playback = state.Playback, position = state.Position, duration = state.Duration,
                     mixerId = selected.Id, mixerName = Limit(selected.Name, 64), mixerIndex = mixer.Index + 1,
                     mixerCount = mixer.Channels.Count, mixerAvailable = selected.Available, mixerRequest });
                 ScheduleIcon(selected);
+                if (selected.Id == "master") ScheduleMediaRows();
             }
         }
         finally

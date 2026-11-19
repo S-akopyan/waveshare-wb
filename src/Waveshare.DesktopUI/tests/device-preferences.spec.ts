@@ -24,7 +24,7 @@ test.beforeEach(async ({ page }) => {
     } } })
   }, snapshot)
   await page.goto('/')
-  await page.getByTestId('settings-button').click()
+  await page.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name: 'Устройство', exact: true }).click()
 })
 
 test('settings retain dirty and pending edits until an actual matching device echo', async ({ page }) => {
@@ -49,6 +49,7 @@ test('unconfirmed settings time out visibly while keeping the draft for retry', 
   await page.clock.install()
   await page.getByLabel('Выключать экран через', { exact: true }).selectOption('120')
   await page.getByRole('button', { name: 'Сохранить настройки', exact: true }).click()
+  await page.clock.runFor(50)
   await page.clock.fastForward(5100)
   await expect(page.getByRole('alert')).toContainText('Устройство не подтвердило настройки')
   await expect(page.getByLabel('Выключать экран через', { exact: true })).toHaveValue('120')

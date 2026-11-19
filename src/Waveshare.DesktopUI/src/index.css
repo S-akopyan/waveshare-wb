@@ -181,3 +181,40 @@
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
 }
+.workspace-fields { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
+.workspace-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.workspace-toolbar .widget-save-row { padding: 0; margin: 0; }
+.room-settings-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
+.widget-editor-columns { align-items: stretch; }
+.widget-editor-columns > .widget-tree { align-self: stretch; min-height: 0; }
+.widget-editor-columns .widget-tree-scroll { flex: 1 1 0; contain: size; min-height: 0; max-height: none; scrollbar-gutter: stable; }
+.widget-editor-columns > .widget-card-form { min-width: 0; min-block-size: 390px; }
+.widget-card-form .inspector-name { margin: 0 0 12px; overflow-wrap: anywhere; }
+.widget-card-form [role=tabpanel] { padding-top: 12px; min-width: 0; }
+.widget-card-form .widget-channel { grid-template-columns: minmax(0, 1fr); }
+.widget-card-form .widget-channel > .widget-control-section { grid-column: 1 / -1; grid-row: auto; }
+.widget-editor .widget-select-trigger [data-slot="select-value"] { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.widget-select-content { max-width: var(--radix-select-content-available-width); }
+.widget-select-content [data-slot="select-item"] > span:last-child,
+.widget-editor .field > label { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.sensor-scale .widget-profile-fields { margin-top: 12px; }
+.widget-broker h2 { margin: 0; }
+.display-profile { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, .65fr); align-items: center; }
+.display-caption-preview { min-width: 0; display: flex; align-items: center; gap: 14px; padding: 12px; border-radius: 10px; background: var(--muted); }
+.display-caption-preview > svg { color: var(--primary); flex-shrink: 0; }
+.display-caption-preview > div { display: grid; }
+.display-caption-preview small { color: var(--muted-foreground); }
+.alice-import-dialog { max-height: 85vh; overflow: auto; width: min(580px, calc(100vw - 32px)); }
+.alice-room-mapping { display: grid; gap: 12px; margin-bottom: 16px; }
+.alice-room-row { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 12px; align-items: center; }
+.alice-room-row label { min-width: 0; overflow-wrap: anywhere; }
+.alice-room-row label span { color: var(--muted-foreground); }
+@media (max-width: 780px) {
+  .sidebar-nav { display: flex; gap: 4px; flex-wrap: wrap; }
+  .widget-editor-columns .widget-tree-scroll { contain: none; flex: auto; max-height: min(45vh, 360px); }
+  .widget-editor-columns > .widget-card-form { min-block-size: 0; }
+  .room-settings-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 520px) {
+  .display-profile, .alice-room-row { grid-template-columns: minmax(0, 1fr); }
+}

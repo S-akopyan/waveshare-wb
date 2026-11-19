@@ -11,8 +11,11 @@ for (const file of fs.readdirSync(folder).filter(f => /\.(cpp|ino)$/.test(f))) {
   const calls = source.match(/lv_label_set_text_fmt\([^;]+;/g) ?? [];
   for (const call of calls) assert.doesNotMatch(call, /%[-+ #0-9.*]*[aAeEfFgG]/, `unsupported LVGL float in ${file}`);
 }
-assert.match(widget, /snprintf\(valueText, sizeof\(valueText\), "%.1f %s", displayedValue\(cardIndex\), card.unit\)/);
-assert.match(widget, /lv_label_set_text\(readout, valueText\)/);
+assert.match(widget, /snprintf\(formatted,sizeof\(formatted\),"%.1f %s",displayedValue\(cardIndex\),card.unit\)/);
+assert.match(widget, /renderCardLabels\(card.name,reading\)/);
+assert.match(widget, /lv_obj_align\(label,LV_ALIGN_TOP_MID,0,top/);
+assert.doesNotMatch(widget, /lv_obj_set_pos\((?:caption|readout|hint|heading),/);
+assert.match(widget, /card.sensorScale && card.sensorNumeric/);
 assert.match(widget, /const lv_point_t \(&points\)\[Count\]/);
 assert.match(widget, /lv_line_set_points\(line, scaledPoints\[slot\], Count\)/);
 assert.doesNotMatch(widget, /stroke\(symbol, \w+, \d+\)/, 'glyph array sizes must be derived, never manually supplied');

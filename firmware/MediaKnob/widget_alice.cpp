@@ -215,11 +215,15 @@ void publishProperty(const Job &j, const cJSON *root, bool online) {
   event.generation = j.gen;
   event.index = j.index;
   event.property = true;
-  if (online && !strcmp(p.type, "float") && cJSON_IsNumber(v) && isfinite(v->valuedouble))
+  if (online && !strcmp(p.type, "float") && cJSON_IsNumber(v) && isfinite(v->valuedouble)) {
+    event.numericReading = true;
+    event.value = v->valuedouble;
     snprintf(event.readout, sizeof(event.readout), "%.8g%s%s", v->valuedouble, *p.unit ? " " : "", p.unit);
+  }
   else if (online && !strcmp(p.type, "event") && cJSON_IsString(v) &&
            strlen(v->valuestring) <= 64 && identifier(v->valuestring, true))
     strlcpy(event.readout, v->valuestring, sizeof(event.readout));
+  event.available = event.readout[0] != 0;
   if (j.gen == generation.load()) xQueueSend(events, &event, 0);
 }
 

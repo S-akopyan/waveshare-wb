@@ -7,7 +7,8 @@ static inline MediaIconLayout mediaIconLayout(bool master)
 { return master ? MediaIconLayout{92, 48, 176} : MediaIconLayout{48, 48, 264}; }
 void mediaViewBegin(lv_obj_t *parent);
 lv_obj_t *mediaViewContent(bool outgoing = false);
-void mediaViewState(const char *id, const char *title, const char *artist, const char *playback);
+void mediaViewState(const char *id, const char *title, const char *artist, const char *playback, const char *metadataKey);
+bool mediaViewReceiveText(cJSON *message, bool wifi);
 void mediaViewSwipe(int direction);
 bool mediaViewOpeningArc(int &value,lv_color_t &color);
 void mediaViewAttachArc(lv_obj_t *arc);

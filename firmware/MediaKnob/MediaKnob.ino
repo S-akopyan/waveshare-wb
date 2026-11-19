@@ -54,7 +54,7 @@ static void hello(bool wifi = false)
 {
   cJSON *root = cJSON_CreateObject();
   cJSON_AddStringToObject(root,"type","hello"); cJSON_AddNumberToObject(root,"version",1);
-  cJSON_AddStringToObject(root,"firmware","MediaKnob-0.19.11");
+  cJSON_AddStringToObject(root,"firmware","MediaKnob-0.19.24");
   cJSON_AddNumberToObject(root,"brightness",displayBrightness); powerAddState(root);
   char *message = cJSON_PrintUnformatted(root);
   if (message) { if (wifi) networkSend(message); else Serial.println(message); cJSON_free(message); }
@@ -79,14 +79,14 @@ static void showMenu(bool visible)
 
 static void dispatchSwipe(TouchPolicy::Swipe direction)
 {
-  if (direction == TouchPolicy::Swipe::Down && menuOpen) { showMenu(false); powerHaptic(); return; }
+  if (direction == TouchPolicy::Swipe::Down && menuOpen) { showMenu(false); return; }
   if (direction == TouchPolicy::Swipe::Down) { electricDemoOpenOverview(); return; }
-  if (widgetSwipe(direction)) { powerHaptic(); if (menuOpen) showMenu(false); return; }
-  if (direction == TouchPolicy::Swipe::Up) { if (!menuOpen) powerHaptic(); showMenu(true); return; }
+  if (widgetSwipe(direction)) { powerHaptic(HapticCue::Swipe); if (menuOpen) showMenu(false); return; }
+  if (direction == TouchPolicy::Swipe::Up) { showMenu(true); return; }
   if (!online || selectionPending) return;
   mediaViewSwipe(direction == TouchPolicy::Swipe::Left ? 1 : -1);
   selectionRequest = selectionRequest >= 2147483647 ? 1 : selectionRequest + 1;
-  selectionPending = true; selectionStarted = millis(); powerHaptic();
+  selectionPending = true; selectionStarted = millis(); powerHaptic(HapticCue::Swipe);
   char message[120];
   snprintf(message, sizeof(message), "{\"type\":\"mixer_select\",\"delta\":%d,\"request\":%d}", direction == TouchPolicy::Swipe::Left ? 1 : -1, selectionRequest);
   if (stateFromWifi) networkSend(message); else Serial.println(message);
@@ -137,7 +137,7 @@ static void onCenter(lv_event_t *event)
   if (lv_event_get_code(event) == LV_EVENT_SHORT_CLICKED)
   {
     if (!TouchPolicy::tap(touchMoved, (uint32_t)(millis() - touchStarted))) return;
-    if (menuOpen) { showMenu(false); powerHaptic(); }
+    if (menuOpen) showMenu(false);
     else mediaGesture(widgetMediaCard()->mediaTap);
   }
   if (lv_event_get_code(event) == LV_EVENT_LONG_PRESSED) contactHandled = mediaGesture(widgetMediaCard()->mediaHold);
@@ -390,7 +390,7 @@ static void processLine(const char *line, bool fromWifi = false)
     if (!widgetMediaActive() && menuOpen) showMenu(false);
     cJSON_Delete(root); return;
   }
-  if (iconReceive(root, fromWifi)) { cJSON_Delete(root); return; }
+  if (mediaViewReceiveText(root, fromWifi) || iconReceive(root, fromWifi)) { cJSON_Delete(root); return; }
   if (strcmp(type, "hello") == 0) hello(fromWifi);
   if (strcmp(type, "brightness") == 0)
   {
@@ -416,7 +416,8 @@ static void processLine(const char *line, bool fromWifi = false)
     if (validId && strcmp(id, "master")) for (int i = 4; i < 20; i++) if (!isxdigit((unsigned char)id[i])) validId = false;
     if (!validId) { cJSON_Delete(root); return; }
     strlcpy(mixerTarget, id, sizeof(mixerTarget));
-    mediaViewState(id, stringValue(root, "title", ""), stringValue(root, "artist", ""), stringValue(root, "playback", "Closed"));
+    mediaViewState(id, stringValue(root, "title", ""), stringValue(root, "artist", ""), stringValue(root, "playback", "Closed"),
+                   stringValue(root, "metadataKey", ""));
     iconSetTarget(mixerTarget);
     const auto *available = cJSON_GetObjectItemCaseSensitive(root, "mixerAvailable");
     mixerAvailable = available ? cJSON_IsTrue(available) : true;
@@ -455,7 +456,7 @@ static void processLine(const char *line, bool fromWifi = false)
   }
   if (strcmp(type, "ping") == 0)
   {
-    char response[350]; snprintf(response, sizeof(response), "{\"type\":\"pong\",\"version\":1,\"firmware\":\"MediaKnob-0.19.11\",\"online\":%s,\"volume\":%d,\"uptime\":%lu,\"mixerId\":\"%s\",\"iconHash\":\"%s\"}", online ? "true" : "false", currentVolume, (unsigned long)millis(), mixerTarget, iconCurrentHash());
+    char response[350]; snprintf(response, sizeof(response), "{\"type\":\"pong\",\"version\":1,\"firmware\":\"MediaKnob-0.19.24\",\"online\":%s,\"volume\":%d,\"uptime\":%lu,\"mixerId\":\"%s\",\"iconHash\":\"%s\"}", online ? "true" : "false", currentVolume, (unsigned long)millis(), mixerTarget, iconCurrentHash());
     if (fromWifi) networkSend(response); else Serial.println(response);
   }
   cJSON_Delete(root);
@@ -491,6 +492,7 @@ static void *cryptoCalloc(size_t count,size_t bytes)
 }
 void setup()
 {
+  lcd_bl_pwm_bsp_init(0);
   mbedtls_platform_set_calloc_free(cryptoCalloc,heap_caps_free);
   // A full widget profile can contain thousands of JSON nodes.
   cJSON_Hooks jsonHooks = {
@@ -504,14 +506,13 @@ void setup()
   Serial.begin(115200);
   Serial.setTxTimeoutMs(5);
   Touch_Init();
+  displaySettings.begin("display", false);
+  displayBrightness = constrain(displaySettings.getUChar("brightness", 78), 1, 100);
+  powerBegin(displayBrightness);
   lcd_lvgl_Init();
   createUi();
   networkBegin();
   widgetBegin();
-  displaySettings.begin("display", false);
-  displayBrightness = constrain(displaySettings.getUChar("brightness", 78), 1, 100);
-  lcd_bl_pwm_bsp_init((displayBrightness * 255 + 50) / 100);
-  powerBegin(displayBrightness);
   knob_config_t config = { .gpio_encoder_a = 8, .gpio_encoder_b = 7 };
   knob = iot_knob_create(&config);
   assert(knob);
@@ -525,7 +526,7 @@ void loop()
     readSerial();networkLoop();widgetLoop();
     lcd_poll_drag_touch();
     int demoDelta=iot_knob_take_delta(knob);if(demoDelta&&!powerKnobInput())demoDelta=0;
-    if(demoDelta)powerHaptic();electricDemoLoop(demoDelta);
+    if(demoDelta)powerHaptic(HapticCue::Ring);electricDemoLoop(demoDelta);
     powerLoop(networkApActive()||networkOtaActive());lv_timer_handler();
     if(powerTakeChanged()){hello();hello(true);}delay(honeycombAnimating()?1:5);return;
   }
@@ -555,7 +556,7 @@ void loop()
   int combined = iot_knob_take_delta(knob) * 2;
   bool hadKnob = combined != 0;
   if (hadKnob && !powerKnobInput()) combined = 0;
-  if (combined != 0 && widgetRotationEnabled()) powerHaptic();
+  if (combined != 0 && widgetRotationEnabled()) powerHaptic(HapticCue::Ring);
   if (selectionPending && (uint32_t)(millis() - selectionStarted) > 3000) selectionPending = false;
   if (combined != 0 && widgetRotate(combined)) combined = 0;
   if (online && mixerAvailable && !selectionPending && combined != 0)
@@ -599,6 +600,8 @@ void companionUiDiagnostics(cJSON *root)
   cJSON_AddNumberToObject(root, "displayRotation", lcd_rotation_degrees());
   const auto displayStats = lcd_render_stats();
   cJSON_AddNumberToObject(root, "displayFrameCount", displayStats.framePublishCount);
+  cJSON_AddNumberToObject(root, "bootFrameReadyUs", displayStats.bootFrameReadyUs);
+  cJSON_AddNumberToObject(root, "bootPanelOnUs", displayStats.bootPanelOnUs);
   cJSON_AddNumberToObject(root, "displayDmaTransfers", displayStats.dmaTransfers);
   cJSON_AddNumberToObject(root, "displayFlushErrors", displayStats.flushErrors);
   cJSON_AddNumberToObject(root, "displayLastFlushCount", displayStats.lastFlushCount);

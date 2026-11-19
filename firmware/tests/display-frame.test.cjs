@@ -30,6 +30,27 @@ assert.match(complete, /xSemaphoreGiveFromISR/);
 assert.match(source, /MALLOC_CAP_SPIRAM/);
 assert.match(source, /lastPublishUs/);
 assert.match(source, /lastFrameUs/);
+assert.doesNotMatch(source.split('void lcd_lvgl_Init')[0], /\{(?:0x29|LCD_CMD_DISPON),/i);
+const reveal = new Function('env', 'with(env) {' + body(source, 'lcd_reveal_boot_frame')
+  .replace(/\(uint32_t\)/g,'').replace(/\bNULL\b/g,'null') + '}');
+let shouldPublish = false, shouldEnable = false, enableCount = 0, bootClock = 0;
+const boot = {
+  render_stats: { bootFrameReadyUs: 0, bootPanelOnUs: 0 },
+  lcd_queue_full_refresh: enabled => assert.equal(enabled,false),
+  lv_scr_act: () => ({}), lv_obj_invalidate() {},
+  lv_refr_now() { if (shouldPublish) boot.render_stats.bootFrameReadyUs = ++bootClock; },
+  lcd_set_display_sleep(sleeping) { assert.equal(sleeping,false); ++enableCount; return shouldEnable; },
+  esp_timer_get_time: () => ++bootClock,
+};
+assert.equal(reveal(boot),false,'absent complete frame keeps the panel dark');
+assert.equal(enableCount,0);
+shouldPublish = true;
+assert.equal(reveal(boot),false,'display-on failure leaves boot pending');
+shouldEnable = true;
+assert.equal(reveal(boot),true);
+assert.ok(boot.render_stats.bootPanelOnUs > boot.render_stats.bootFrameReadyUs);
+assert.equal(reveal(boot),true,'completed startup is idempotent');
+assert.equal(enableCount,2);
 const driver = fs.readFileSync(path.join(folder, 'esp_lcd_sh8601.c'), 'utf8');
 assert.match(body(driver, 'panel_sh8601_draw_bitmap'), /return tx_color\(/, 'propagate DMA submission failure instead of hanging flush');
 console.log('Display frame assembly passed: retained partial pixels, copied source ownership, completed-refresh gate, DMA bounce lifetime and native scan order.');
@@ -91,7 +112,7 @@ const assembly={ overview_base:null, frame_flushes:0, frame_started_us:0, frame_
  lcd_frame:new Uint16Array(36),lcd_spare_frame:new Uint16Array(36),lcd_pending_frame:null,
  full_refresh_requested:false,async_refresh:false,async_started_us:0,async_flush_count:0,
  async_perf_index:-1,overviewPerfCurrent:-1,overviewPerfFrames:[{}],
- EXAMPLE_LCD_H_RES:6,EXAMPLE_LCD_V_RES:6,render_stats:{},esp_timer_get_time:()=>++clock,lcd_publisher:{},
+ EXAMPLE_LCD_H_RES:6,EXAMPLE_LCD_V_RES:6,render_stats:{bootFrameReadyUs:0},esp_timer_get_time:()=>++clock,lcd_publisher:{},
  lcd_wait_for_publish() {
    if (this.lcd_pending_frame) {
      this.lcd_spare_frame=this.lcd_pending_frame; this.lcd_pending_frame=null;

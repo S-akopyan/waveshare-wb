@@ -222,7 +222,7 @@ static const sh8601_lcd_init_cmd_t lcd_init_cmds[] =
   {0xF0, (uint8_t[]){0x00}, 1, 0},
   {0x21, (uint8_t[]){0x00}, 1, 0},
   {0x11, (uint8_t[]){0x00}, 1, 120},
-  {0x29, (uint8_t[]){0x00}, 1, 0},
+  {LCD_CMD_DISPOFF, NULL, 0, 0},
   // Native panel addressing; MADCTL D7 is reserved on the SH8601.
   {0x36, (uint8_t[]){0x00}, 1, 0},
 };
@@ -575,6 +575,9 @@ static void example_lvgl_flush_cb(lv_disp_drv_t *drv, const lv_area_t *area, lv_
       lv_disp_flush_ready(drv);
       return;
     }
+    if (frame_x1 == 0 && frame_y1 == 0 && frame_x2 == EXAMPLE_LCD_H_RES - 1 &&
+        frame_y2 == EXAMPLE_LCD_V_RES - 1 && !render_stats.bootFrameReadyUs)
+      render_stats.bootFrameReadyUs = (uint32_t)esp_timer_get_time();
     if (overviewPerfCurrent >= 0) {
       OverviewPerfFrame *sample = &overviewPerfFrames[overviewPerfCurrent];
       sample->composeUs = sync_staged - frame_started_us;
@@ -656,4 +659,18 @@ bool lcd_set_display_sleep(bool sleeping)
   // SH8601 disp_on_off uses esp_lcd_panel_io_tx_param. The IDF contract
   // drains pending color DMA transactions before issuing this command.
   return esp_lcd_panel_disp_on_off((esp_lcd_panel_handle_t)display->driver->user_data, !sleeping) == ESP_OK;
+}
+
+bool lcd_reveal_boot_frame(void)
+{
+  if (render_stats.bootPanelOnUs) return true;
+  if (!render_stats.bootFrameReadyUs) {
+    // Force the first frame through the synchronous path so it has finished DMA before display-on.
+    lcd_queue_full_refresh(false);
+    lv_obj_invalidate(lv_scr_act());
+    lv_refr_now(NULL);
+  }
+  if (!render_stats.bootFrameReadyUs || !lcd_set_display_sleep(false)) return false;
+  render_stats.bootPanelOnUs = (uint32_t)esp_timer_get_time();
+  return true;
 }

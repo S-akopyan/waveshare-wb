@@ -17,6 +17,8 @@
 #include <math.h>
 
 LV_FONT_DECLARE(media_font_18);
+LV_FONT_DECLARE(overview_font_16);
+LV_FONT_DECLARE(overview_font_22);
 static const size_t ProfileLimit = 128 * 1024;
 static Preferences store;
 static WidgetProfile *profile;
@@ -25,6 +27,7 @@ static char *profileJson;
 static uint32_t generation = 1;
 static bool available[WidgetCardLimit], brokerConnected, profilePersisted, codecVerified;
 static double values[WidgetCardLimit];
+static double rememberedBrightness[WidgetCardLimit];
 static WidgetPendingTarget pendingTargets[WidgetCardLimit];
 static int8_t toggleStates[WidgetCardLimit];
 static int activeCard = -1, groupCard = -1, selection;
@@ -309,10 +312,16 @@ static bool validate(const char *json, size_t size, WidgetProfile &out)
       strlcpy(card.device, device, sizeof(card.device)); strlcpy(card.control, control, sizeof(card.control));
       strlcpy(card.unit, unit, sizeof(card.unit));
       const auto *demo=field(item,"demoInitialOn");
-      if(demo){
-        if(!cJSON_IsBool(demo) || card.kind!=WidgetKind::Light || *device || *control || field(item,"mqtt") || field(item,"alice"))return false;
-        card.demo=true;
-        card.demoInitialOn=cJSON_IsTrue(demo);
+      const auto *brightness=field(item,"demoBrightness");
+      if (demo || brightness) {
+        if (card.kind!=WidgetKind::Light || *device || *control || field(item,"mqtt") || field(item,"alice")) return false;
+        if (demo && (!cJSON_IsBool(demo) || brightness)) return false;
+        if (brightness && (!cJSON_IsNumber(brightness) || brightness->valuedouble < 0 || brightness->valuedouble > 100 ||
+            floor(brightness->valuedouble) != brightness->valuedouble)) return false;
+        card.demo = true;
+        card.demoInitialOn = cJSON_IsTrue(demo);
+        card.demoDimmer = brightness != nullptr;
+        if (brightness) card.demoBrightness = brightness->valueint;
       }
       const auto *alice=field(item,"alice");
       if(alice){
@@ -342,6 +351,38 @@ static bool validate(const char *json, size_t size, WidgetProfile &out)
           !number(item, "step", 1, card.step) || card.minimum >= card.maximum || card.step <= 0 ||
           !isfinite(card.maximum - card.minimum) || !percent(item, "stepPercent", card.stepPercent) ||
           !parseMqtt(field(item, "mqtt"), card) || (!card.mqtt.custom && card.step > card.maximum - card.minimum)) return false;
+      if (card.demoDimmer && (card.minimum != 0 || card.maximum != 100)) return false;
+      if (const auto *thermostat = field(item,"thermostat")) {
+        double current, target;
+        if (!cJSON_IsObject(thermostat) || card.kind != WidgetKind::Climate || card.demo || alice || card.mqtt.custom ||
+            *device || *control || field(item,"sensor") || card.minimum != 10 || card.maximum != 35 || card.step != 0.5 ||
+            !number(thermostat,"current",NAN,current) || !isfinite(current) || current < -80 || current > 80 ||
+            !number(thermostat,"target",NAN,target) || target < 10 || target > 35 || floor(2*target) != 2*target) return false;
+        card.demo = card.demoThermostat = true;
+        card.currentTemperature = current;
+        card.initialTemperatureTarget = target;
+      }
+      if (const auto *sensor = field(item, "sensor")) {
+        double decimals;
+        const auto *scale = field(sensor,"scale");
+        const char *demoValue = optionalText(sensor, "demoValue", "");
+        if (!cJSON_IsObject(sensor) || card.kind != WidgetKind::Light || *device || *control || card.demo ||
+            !number(sensor,"decimals",1,decimals) || decimals < 0 || decimals > 3 || floor(decimals) != decimals ||
+            (scale && !cJSON_IsBool(scale)) || !utf8(demoValue,0,64)) return false;
+        card.sensorScale = cJSON_IsTrue(scale);
+        if (alice) {
+          const auto &binding = card.alice;
+          if (field(sensor,"demoValue") || (!binding.property.type[0] && !binding.statusOnly) ||
+              binding.range[0] || binding.toggle || binding.tapCommand.type[0] || binding.holdScenario[0] ||
+              (card.sensorScale && strcmp(binding.property.type,"float"))) return false;
+        } else if (card.mqtt.custom) {
+          if (field(sensor,"demoValue") || !card.mqtt.rangeState[0] || card.mqtt.rangeCommand[0] ||
+              card.mqtt.tap != WidgetTapMode::None || card.mqtt.holdTopic[0] || card.mqtt.switchOnly) return false;
+        } else if (!*demoValue) return false;
+        card.sensor = true;
+        card.sensorDecimals = decimals;
+        strlcpy(card.sensorDemo,demoValue,sizeof(card.sensorDemo));
+      }
     }
     if (findCard(out, start) < 0) return false;
     for (int i = 0; i < out.count; i++)
@@ -604,6 +645,8 @@ static void drawSymbol(WidgetKind kind, bool back = false, bool section = false)
 static bool numericReady(int index)
 {
   const auto &card = profile->cards[index];
+  if (card.sensor) return false;
+  if (card.demoDimmer || card.demoThermostat) return true;
   if(card.alice.deviceId[0])return !card.alice.relative && card.alice.range[0] && available[index];
   return !card.mqtt.switchOnly && brokerConnected && available[index] && (card.mqtt.custom ? card.mqtt.rangeState[0] : card.kind != WidgetKind::Scenario);
 }
@@ -612,6 +655,8 @@ static const char *visualState(int index)
   const auto &card=profile->cards[index];
   if(card.kind==WidgetKind::Media)return mediaMuted ? "off" : "on";
   if(card.kind==WidgetKind::Group) return "category";
+  if (card.sensor) return available[index] ? "category" : "unavailable";
+  if(card.demoThermostat)return "category";
   if(card.demo)return toggleStates[index] ? "on" : "off";
   if(card.alice.deviceId[0]){
     if(card.alice.powerButton)return toggleStates[index]<0 ? "unavailable" : "category";
@@ -642,7 +687,8 @@ static uint32_t stateColor(int index)
 static bool canAdjust(int index)
 {
   const auto &card = profile->cards[index];
-  return numericReady(index) && (card.alice.range[0] || (card.mqtt.custom ? card.mqtt.rangeCommand[0] : card.device[0]));
+  return card.demoDimmer || card.demoThermostat ||
+    (numericReady(index) && (card.alice.range[0] || (card.mqtt.custom ? card.mqtt.rangeCommand[0] : card.device[0])));
 }
 static double displayedValue(int index)
 {
@@ -651,11 +697,24 @@ static double displayedValue(int index)
 }
 bool widgetOpeningArc(int index,int &value,lv_color_t &tint)
 {
-  if(index<0||index>=profile->count||!canAdjust(index))return false;
+  if(index<0||index>=profile->count)return false;
   const auto &card=profile->cards[index];
   if(card.kind==WidgetKind::Media||card.kind==WidgetKind::Group)return false;
-  value=(int)(constrain((displayedValue(index)-card.minimum)/(card.maximum-card.minimum),0.0,1.0)*100);
+  if (card.sensor ? !(card.sensorScale && card.sensorNumeric) : !canAdjust(index)) return false;
+  const double fraction = (displayedValue(index)-card.minimum)/(card.maximum-card.minimum);
+  value = lround(constrain(fraction,0.0,1.0)*100);
   tint=lv_color_hex(stateColor(index));return true;
+}
+static void renderArc(int index)
+{
+  int level; lv_color_t tint;
+  if (!widgetOpeningArc(index,level,tint)) {
+    lv_obj_add_flag(leafArc,LV_OBJ_FLAG_HIDDEN);
+    return;
+  }
+  lv_obj_clear_flag(leafArc,LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_style_arc_color(leafArc,tint,LV_PART_INDICATOR);
+  lv_arc_set_value(leafArc,level);
 }
 bool widgetRotationEnabled()
 {
@@ -682,6 +741,130 @@ static void drawCardSymbol(const WidgetCard &card)
   lv_obj_set_style_bg_color(symbol, color, 0);
   lv_obj_set_style_bg_grad_color(symbol, lv_color_darken(color, LV_OPA_30), 0);
 }
+static const char *sensorStateText(const WidgetCard &card) {
+  if (strcmp(card.alice.property.type,"event")) return card.propertyReadout;
+  static const struct { const char *value, *label; } labels[] = {
+    {"opened","Открыто"}, {"closed","Закрыто"}, {"leak","Протечка"}, {"dry","Сухо"},
+    {"detected","Обнаружено"}, {"not_detected","Не обнаружено"},
+    {"high","Высокий"}, {"normal","Норма"}, {"low","Низкий"}
+  };
+  for (const auto &label : labels)
+    if (!strcmp(card.propertyReadout,label.value)) return label.label;
+  return card.propertyReadout;
+}
+static lv_coord_t textHeight(const char *text, const lv_font_t *font, lv_coord_t width)
+{
+  lv_point_t size;
+  lv_txt_get_size(&size,text,font,0,0,width,LV_TEXT_FLAG_NONE);
+  return size.y;
+}
+static void centeredLabel(lv_obj_t *label, const char *text, const lv_font_t *font,
+                          lv_coord_t width, lv_coord_t top, lv_coord_t height)
+{
+  const auto measured = textHeight(text,font,width);
+  const auto visible = LV_MIN(height,measured);
+  lv_obj_set_size(label,width,visible);
+  lv_obj_set_style_text_font(label,font,0);
+  lv_obj_align(label,LV_ALIGN_TOP_MID,0,top + (height-visible)/2);
+  lv_label_set_text(label,text);
+}
+static void drawReadingNumber(char *buffer, size_t size, double reading, int decimals)
+{
+  if (fabs(reading) >= 1e8) snprintf(buffer,size,"%.3g",reading);
+  else snprintf(buffer,size,"%.*f",decimals,reading);
+  if (auto *decimal = strchr(buffer,'.')) *decimal = ',';
+}
+static int textWidth(const char *text, const lv_font_t *font)
+{
+  return lv_txt_get_width(text,strlen(text),font,0,LV_TEXT_FLAG_NONE) + 1;
+}
+static void renderInlineReading(const char *value, const char *unit)
+{
+  constexpr int width = 276, centerY = 154, gap = 8;
+  const auto *numberFont = &lv_font_montserrat_48;
+  const auto *unitFont = &media_font_18;
+  int numberWidth = textWidth(value,numberFont);
+  int unitWidth = textWidth(unit,unitFont);
+  if (numberWidth + gap + unitWidth > width) {
+    numberFont = &overview_font_22;
+    numberWidth = textWidth(value,numberFont);
+  }
+  if (numberWidth + gap + unitWidth > width) {
+    unitFont = &overview_font_16;
+    unitWidth = LV_MIN(textWidth(unit,unitFont),width-numberWidth-gap);
+  }
+  const int left = (360-numberWidth-gap-unitWidth)/2;
+  const int top = centerY-numberFont->line_height/2;
+  const int baseline = top + numberFont->line_height - numberFont->base_line;
+  lv_obj_set_style_text_font(readout,numberFont,0);
+  lv_obj_set_size(readout,numberWidth,numberFont->line_height);
+  lv_obj_align(readout,LV_ALIGN_TOP_LEFT,left,top);
+  lv_label_set_text(readout,value);
+  lv_obj_set_style_text_font(heading,unitFont,0);
+  lv_obj_set_size(heading,unitWidth,unitFont->line_height);
+  lv_obj_align(heading,LV_ALIGN_TOP_LEFT,left+numberWidth+gap,baseline-unitFont->line_height+unitFont->base_line);
+  lv_label_set_text(heading,unit);
+  lv_obj_clear_flag(heading,LV_OBJ_FLAG_HIDDEN);
+}
+static bool readingOnly(const WidgetCard &card)
+{
+  const auto &alice = card.alice;
+  return card.sensor || ((alice.property.type[0] || alice.statusOnly) &&
+    !alice.range[0] && !alice.toggle && !alice.tapCommand.type[0] && !alice.holdScenario[0]);
+}
+static void renderThermostat(int index)
+{
+  const auto &card = profile->cards[index];
+  char target[24], current[24], status[64];
+  drawReadingNumber(target,sizeof(target),values[index],1);
+  drawReadingNumber(current,sizeof(current),card.currentTemperature,1);
+  snprintf(status,sizeof(status),"Сейчас %s °C",current);
+  lv_obj_add_flag(symbol,LV_OBJ_FLAG_HIDDEN);
+  renderInlineReading(target,"°C");
+  centeredLabel(caption,"Целевая",&media_font_18,224,193,30);
+  centeredLabel(hint,status,&overview_font_22,224,231,42);
+  lv_obj_clear_flag(hint,LV_OBJ_FLAG_HIDDEN);
+  renderArc(index);
+}
+static void renderSensor(int index)
+{
+  const auto &card = profile->cards[index];
+  const bool numeric = card.sensorNumeric;
+  const char *unit = card.alice.property.type[0] ? card.alice.property.unit : card.unit;
+  char value[64];
+  if (numeric) drawReadingNumber(value,sizeof(value),values[index],card.sensorDecimals);
+  const char *reading = numeric ? value : card.alice.statusOnly && card.statusKnown
+    ? (card.deviceOnline ? "В сети" : "Не в сети") : sensorStateText(card);
+  const auto *font = numeric ? &lv_font_montserrat_48 : &overview_font_22;
+  if (numeric && textHeight(reading,font,276) > font->line_height) font = &overview_font_22;
+  if (textHeight(reading,font,276) > 88) font = &overview_font_16;
+  lv_obj_add_flag(symbol,LV_OBJ_FLAG_HIDDEN);
+  if (numeric && *unit) renderInlineReading(reading,unit);
+  else centeredLabel(readout,*reading ? reading : "—",font,276,110,88);
+  const auto *nameFont = textHeight(card.name,&media_font_18,224) > 44 ? &overview_font_16 : &media_font_18;
+  centeredLabel(caption,card.name,nameFont,224,198,80);
+  const bool online = card.sensor ? available[index] : *reading;
+  if (!online && !card.alice.statusOnly) {
+    centeredLabel(hint,*reading ? "Нет связи" : "Нет данных",&overview_font_16,176,310,20);
+    lv_obj_clear_flag(hint,LV_OBJ_FLAG_HIDDEN);
+  }
+  renderArc(index);
+}
+static void renderCardLabels(const char *name, const char *reading)
+{
+  constexpr int nameWidth = 216, readingWidth = 176;
+  constexpr int readingBottom = 330;
+  const auto *readingFont = textHeight(reading,&media_font_18,readingWidth) > media_font_18.line_height
+    ? &overview_font_16 : &media_font_18;
+  const int readingHeight = *reading ? LV_MIN(2 * readingFont->line_height,textHeight(reading,readingFont,readingWidth)) : 0;
+  const int readingY = readingBottom - readingHeight;
+  const auto *nameFont = textHeight(name,&media_font_18,nameWidth) > 44 ? &overview_font_16 : &media_font_18;
+  const int titleHeight = LV_MIN(textHeight(name,nameFont,nameWidth),80);
+  const int titleY = LV_MIN(288 - titleHeight/2,readingY-titleHeight-6);
+  lv_obj_set_y(symbol,constrain(titleY-SymbolSize-8,0,64));
+  centeredLabel(caption,name,nameFont,nameWidth,titleY,titleHeight);
+  centeredLabel(readout,reading,readingFont,readingWidth,readingY,readingHeight);
+}
 static void renderContent()
 {
   const bool visible = launcherOpen || !widgetMediaActive();
@@ -690,19 +873,27 @@ static void renderContent()
   lv_obj_move_foreground(overlay);
   lv_obj_add_flag(heading, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(hint, LV_OBJ_FLAG_HIDDEN);
-  lv_label_set_text(hint, "");
+  lv_obj_clear_flag(symbol,LV_OBJ_FLAG_HIDDEN);
   int cardIndex = launcherOpen ? (entryCount ? entries[selection] : -2) : activeCard;
   if (cardIndex < 0)
   {
     lightVisualState = "category";
-    lv_label_set_text(caption, cardIndex == -1 ? "Назад" : "Пока пусто");
-    lv_label_set_text(readout, "");
+    renderCardLabels(cardIndex == -1 ? "Назад" : "Пока пусто","");
     drawSymbol(WidgetKind::Group, cardIndex == -1);
     lv_obj_add_flag(leafArc, LV_OBJ_FLAG_HIDDEN); return;
   }
   const auto &card = profile->cards[cardIndex];
-  const auto styleKind = visualKind(card);
-  lv_label_set_text(caption, card.name); drawCardSymbol(card);
+  if (card.demoThermostat && !launcherOpen) {
+    lightVisualState = visualState(cardIndex);
+    renderThermostat(cardIndex);
+    return;
+  }
+  if (readingOnly(card) && !launcherOpen) {
+    lightVisualState = visualState(cardIndex);
+    renderSensor(cardIndex);
+    return;
+  }
+  drawCardSymbol(card);
   const bool rangeReady = numericReady(cardIndex);
   const bool toggleReady = (card.demo || card.alice.toggle || (brokerConnected && card.mqtt.tap == WidgetTapMode::Toggle)) && toggleStates[cardIndex] >= 0;
   const bool actionReady = brokerConnected && (card.mqtt.tap == WidgetTapMode::Action ||
@@ -711,40 +902,37 @@ static void renderContent()
   const auto tint=lv_color_hex(stateColor(cardIndex));
   lv_obj_set_style_bg_color(symbol,tint,0);
   lv_obj_set_style_bg_grad_color(symbol,lv_color_darken(tint,LV_OPA_30),0);
+  char formatted[96];
+  const char *reading;
   if (launcherOpen && controlCard() < 0)
   {
-    lv_label_set_text_fmt(readout, "%d / %d", selection + 1, entryCount);
+    snprintf(formatted,sizeof(formatted),"%d / %d",selection+1,entryCount);
+    reading = formatted;
     lv_obj_add_flag(leafArc, LV_OBJ_FLAG_HIDDEN);
   }
   else
   {
     if (card.alice.property.type[0])
-      lv_label_set_text(readout, card.propertyReadout[0] ? card.propertyReadout : "Недоступно");
+      reading = card.propertyReadout[0] ? card.propertyReadout : "Недоступно";
     else if (card.alice.statusOnly)
-      lv_label_set_text(readout, !card.statusKnown ? "Нет данных" : card.deviceOnline ? "В сети" : "Не в сети");
+      reading = !card.statusKnown ? "Нет данных" : card.deviceOnline ? "В сети" : "Не в сети";
     else if (rangeReady)
     {
       // LV_SPRINTF_USE_FLOAT is disabled. Passing a double to LVGL's formatter
       // would leave it unconsumed before %s and dereference an invalid pointer.
-      char valueText[96]; snprintf(valueText, sizeof(valueText), "%.1f %s", displayedValue(cardIndex), card.unit);
-      lv_label_set_text(readout, valueText);
+      snprintf(formatted,sizeof(formatted),"%.1f %s",displayedValue(cardIndex),card.unit);
+      reading = formatted;
     }
-    else if(card.alice.relative && available[cardIndex])lv_label_set_text(readout,!strcmp(card.alice.range,"volume") ? "Громкость" : "Регулировка");
-    else if(card.alice.tapCommand.type[0])lv_label_set_text(readout,toggleStates[cardIndex]>=0 ? "Запустить" : "Недоступно");
-    else if(card.alice.powerButton && toggleReady)lv_label_set_text(readout,"Питание");
-    else if (toggleReady) lv_label_set_text(readout, toggleStates[cardIndex] ? "Включено" : "Выключено");
-    else if(card.alice.holdScenario[0] && !card.alice.toggle && !card.alice.range[0])lv_label_set_text(readout,"Удержание");
-    else if (actionReady) lv_label_set_text(readout, "Запустить");
-    else lv_label_set_text(readout, "Недоступно");
-    int arcLevel;lv_color_t arcTint;
-    if (!widgetOpeningArc(cardIndex,arcLevel,arcTint)) lv_obj_add_flag(leafArc, LV_OBJ_FLAG_HIDDEN);
-    else
-    {
-      lv_obj_clear_flag(leafArc, LV_OBJ_FLAG_HIDDEN);
-      lv_obj_set_style_arc_color(leafArc, arcTint, LV_PART_INDICATOR);
-      lv_arc_set_value(leafArc,arcLevel);
-    }
+    else if(card.alice.relative && available[cardIndex]) reading = !strcmp(card.alice.range,"volume") ? "Громкость" : "Регулировка";
+    else if(card.alice.tapCommand.type[0]) reading = toggleStates[cardIndex]>=0 ? "Запустить" : "Недоступно";
+    else if(card.alice.powerButton && toggleReady) reading = "Питание";
+    else if (toggleReady) reading = toggleStates[cardIndex] ? "Включено" : "Выключено";
+    else if(card.alice.holdScenario[0] && !card.alice.toggle && !card.alice.range[0]) reading = "Удержание";
+    else if (actionReady) reading = "Запустить";
+    else reading = "Недоступно";
+    renderArc(cardIndex);
   }
+  renderCardLabels(card.name,reading);
 }
 // Keep the viewport fixed over the circular display: translating its square
 // background exposes corners. Fade primitives without a compositing layer.
@@ -821,8 +1009,28 @@ static void applyProfile(const WidgetProfile &next, char *json, const char *hash
   profileJson = json; strlcpy(profileHash, hash, sizeof(profileHash));
   generation++; memset(available, 0, sizeof(available));
   memset(toggleStates, -1, sizeof(toggleStates));
-  for(int i=0;i<profile->count;i++)
-    if(profile->cards[i].demo)toggleStates[i]=profile->cards[i].demoInitialOn;
+  for (int i=0;i<profile->count;i++) {
+    auto &card = profile->cards[i];
+    if (card.demoDimmer) {
+      values[i] = card.demoBrightness;
+      toggleStates[i] = card.demoBrightness != 0;
+      rememberedBrightness[i] = card.demoBrightness ? card.demoBrightness : 50;
+      available[i] = true;
+    } else if (card.demoThermostat) {
+      values[i] = card.initialTemperatureTarget;
+      available[i] = true;
+    } else if (card.demo) toggleStates[i]=card.demoInitialOn;
+    if (card.sensorDemo[0]) {
+      char number[sizeof(card.sensorDemo)];
+      strlcpy(number,card.sensorDemo,sizeof(number));
+      if (auto *comma = strchr(number,',')) *comma = '.';
+      char *end;
+      values[i] = strtod(number,&end);
+      card.sensorNumeric = end != number && !*end && isfinite(values[i]);
+      strlcpy(card.propertyReadout,card.sensorDemo,sizeof(card.propertyReadout));
+      available[i] = true;
+    }
+  }
   memset(pendingTargets, 0, sizeof(pendingTargets)); brokerConnected = false;
   navigateStart(); aliceConfigure(*profile,generation); widgetMqttConfigure(*profile, generation); render();
 }
@@ -955,6 +1163,22 @@ bool widgetSwipe(TouchPolicy::Swipe direction)
 }
 static bool queueTarget(int index, double target)
 {
+  if (profile->cards[index].demoThermostat) {
+    values[index] = target;
+    render();
+    return true;
+  }
+  if (profile->cards[index].demoDimmer) {
+    values[index] = target;
+    if (target > 0) rememberedBrightness[index] = target;
+    const bool on = target > 0;
+    if (toggleStates[index] != on) {
+      toggleStates[index] = on;
+      honeycombStatesChanged();
+    }
+    render();
+    return true;
+  }
   bool queued=profile->cards[index].alice.deviceId[0] ? aliceCommand(index,target,generation,WidgetMqttAction::Number) : widgetMqttCommand(index,target,generation);
   if (!queued) return false;
   if (profile->cards[index].kind != WidgetKind::Scenario || profile->cards[index].mqtt.custom)
@@ -963,7 +1187,7 @@ static bool queueTarget(int index, double target)
     const auto &card=profile->cards[index];
     lv_arc_set_value(leafArc,(int)(100*(target-card.minimum)/(card.maximum-card.minimum)));
     char valueText[96];snprintf(valueText,sizeof(valueText),"%.1f %s",target,card.unit);
-    if(!card.alice.property.type[0] && !card.alice.statusOnly)lv_label_set_text(readout,valueText);
+    if(!card.alice.property.type[0] && !card.alice.statusOnly)renderCardLabels(card.name,valueText);
   }
   return true;
 }
@@ -971,6 +1195,7 @@ static double commandBase(int index)
 { return widgetPendingBase(pendingTargets[index], values[index], millis()); }
 static double encoderStep(const WidgetCard &card)
 {
+  if (card.demoThermostat) return card.step;
   double percent = card.stepPercent > 0 ? card.stepPercent : profile->encoderStepPercent;
   if (percent == 0 && card.mqtt.custom) percent = 2;
   const double step = percent > 0 ? (card.maximum - card.minimum) * (percent / 100.0) : card.step;
@@ -991,6 +1216,8 @@ static bool adjustTarget(int index, double steps)
 static bool activateTarget(int index)
 {
   const auto &card = profile->cards[index];
+  if (card.sensor || card.demoThermostat) return false;
+  if (card.demoDimmer) return queueTarget(index,toggleStates[index] ? 0 : rememberedBrightness[index]);
   if(card.demo){
     toggleStates[index]=!toggleStates[index];
     honeycombStatesChanged();
@@ -1023,6 +1250,7 @@ static bool activateTarget(int index)
 }
 static bool activateHoldTarget(int index)
 {
+  if(index>=0 && profile->cards[index].sensor)return false;
   if(index>=0 && profile->cards[index].alice.deviceId[0])return profile->cards[index].alice.holdScenario[0] && aliceCommand(index,0,generation,WidgetMqttAction::Hold);
   return index>=0 && brokerConnected && profile->cards[index].mqtt.holdTopic[0] &&
     widgetMqttCommand(index,0,generation,WidgetMqttAction::Hold);
@@ -1195,10 +1423,18 @@ void widgetLoop()
       auto &card = profile->cards[event.index];
       card.statusKnown = event.available;
       card.deviceOnline = event.available && event.value != 0;
+      if (card.sensor) available[event.index] = card.deviceOnline;
     }
     else if(event.property && event.index >= 0 && event.index < profile->count) {
       auto &card = profile->cards[event.index];
-      strlcpy(card.propertyReadout,event.readout,sizeof(card.propertyReadout));
+      if (card.sensor) {
+        available[event.index] = event.available && (event.numericReading || utf8(event.readout,1,64));
+        if (available[event.index]) {
+          card.sensorNumeric = event.numericReading;
+          if (event.numericReading) values[event.index] = event.value;
+          strlcpy(card.propertyReadout,event.readout,sizeof(card.propertyReadout));
+        }
+      } else strlcpy(card.propertyReadout,event.readout,sizeof(card.propertyReadout));
     }
     else if (event.index < 0)
     {
@@ -1207,7 +1443,7 @@ void widgetLoop()
         if(profile->cards[j].mqtt.commandState && toggleStates[j]<0)toggleStates[j]=0;
       if (!event.available)
       for(int j=0;j<profile->count;j++){
-        if(profile->cards[j].demo || profile->cards[j].alice.deviceId[0])continue;
+        if(profile->cards[j].demo || profile->cards[j].sensorDemo[0] || profile->cards[j].alice.deviceId[0])continue;
         available[j]=false;pendingTargets[j].active=false;
         if(!profile->cards[j].mqtt.commandState)toggleStates[j]=-1;
       }
@@ -1233,6 +1469,20 @@ void widgetDiagnostics(cJSON *root)
   cJSON_AddStringToObject(root, "launcherGroup", groupCard < 0 ? "" : profile->cards[groupCard].id);
   cJSON_AddStringToObject(root, "selectedCard", launcherOpen && entryCount && entries[selection] >= 0 ? profile->cards[entries[selection]].id : "");
   cJSON_AddBoolToObject(root,"deviceArcVisible",!widgetMediaActive()&&!lv_obj_has_flag(leafArc,LV_OBJ_FLAG_HIDDEN));
+  if (!widgetMediaActive() && !lv_obj_has_flag(overlay,LV_OBJ_FLAG_HIDDEN)) {
+    if (!lv_obj_has_flag(leafArc,LV_OBJ_FLAG_HIDDEN)) cJSON_AddNumberToObject(root,"deviceArcValue",lv_arc_get_value(leafArc));
+    auto *geometry = cJSON_AddObjectToObject(root,"cardTextBounds");
+    const struct { const char *key; lv_obj_t *label; } labels[] = {
+      {"title",caption}, {"reading",readout}, {"unit",heading}, {"hint",hint}
+    };
+    for (const auto &entry : labels) {
+      if (lv_obj_has_flag(entry.label,LV_OBJ_FLAG_HIDDEN) || !lv_label_get_text(entry.label)[0]) continue;
+      lv_area_t bounds;
+      lv_obj_get_coords(entry.label,&bounds);
+      const int rectangle[] = {bounds.x1,bounds.y1,bounds.x2,bounds.y2};
+      cJSON_AddItemToObject(geometry,entry.key,cJSON_CreateIntArray(rectangle,4));
+    }
+  }
   int controlled = controlCard();
   cJSON_AddStringToObject(root, "controllableCard", controlled >= 0 ? profile->cards[controlled].id : "");
   cJSON_AddNumberToObject(root, "entryCount", entryCount);
@@ -1255,10 +1505,14 @@ void widgetDiagnostics(cJSON *root)
   cJSON_AddBoolToObject(root, "transitionCrossfade", transitionCrossfade);
   cJSON_AddBoolToObject(root, "profileCodecVerified", codecVerified);
   cJSON_AddBoolToObject(root, "launcherOpen", launcherOpen); cJSON_AddBoolToObject(root, "brokerConnected", brokerConnected);
-  if (controlled >= 0 && (profile->cards[controlled].alice.deviceId[0] || brokerConnected) && available[controlled]) cJSON_AddNumberToObject(root, "currentValue", values[controlled]);
+  if (controlled >= 0 && (profile->cards[controlled].demoDimmer || profile->cards[controlled].demoThermostat || profile->cards[controlled].alice.deviceId[0] || brokerConnected) && available[controlled]) cJSON_AddNumberToObject(root, "currentValue", values[controlled]);
+  if (controlled >= 0 && profile->cards[controlled].demoThermostat)
+    cJSON_AddNumberToObject(root,"currentTemperature",profile->cards[controlled].currentTemperature);
   if (controlled >= 0 && !profile->cards[controlled].alice.tapCommand.type[0] && (profile->cards[controlled].demo || profile->cards[controlled].alice.deviceId[0] || brokerConnected) && toggleStates[controlled] >= 0) cJSON_AddBoolToObject(root, "currentSwitch", toggleStates[controlled]);
   if (controlled >= 0 && profile->cards[controlled].alice.property.type[0])
     cJSON_AddStringToObject(root,"currentProperty",profile->cards[controlled].propertyReadout);
+  if (controlled >= 0 && profile->cards[controlled].sensor)
+    cJSON_AddStringToObject(root,"sensorReadout",lv_label_get_text(readout));
   if (controlled >= 0 && profile->cards[controlled].alice.statusOnly && profile->cards[controlled].statusKnown)
     cJSON_AddBoolToObject(root,"currentOnline",profile->cards[controlled].deviceOnline);
 }

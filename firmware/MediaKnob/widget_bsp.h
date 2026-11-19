@@ -33,6 +33,12 @@ struct WidgetCard {
   AliceBinding alice;
   char propertyReadout[96];
   bool statusKnown, deviceOnline, demo, demoInitialOn;
+  bool demoDimmer, demoThermostat;
+  uint8_t demoBrightness;
+  float currentTemperature, initialTemperatureTarget;
+  bool sensor, sensorNumeric, sensorScale;
+  uint8_t sensorDecimals;
+  char sensorDemo[65];
   char id[25], parent[25], name[49], icon[25], device[97], control[97], unit[49];
   WidgetKind kind;
   char offIcon[25], mediaTap[11], mediaHold[11];

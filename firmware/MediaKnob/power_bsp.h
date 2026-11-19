@@ -11,8 +11,10 @@ bool powerTouchInput(bool pressed);
 }
 void powerBegin(int brightness);
 void powerLoop(bool inhibited);
+void powerBlankForRestart();
 bool powerKnobInput();
-void powerHaptic(uint8_t effect = 24);
+enum class HapticCue : uint8_t { Tap = 1, Swipe = 58, Ring = 25, Wake = 10, Warning = 14 };
+void powerHaptic(HapticCue cue = HapticCue::Tap);
 void powerSetBrightness(int brightness);
 int powerReceive(cJSON *message);
 bool powerTakeChanged();

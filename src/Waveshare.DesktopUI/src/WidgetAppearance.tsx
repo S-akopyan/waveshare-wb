@@ -54,7 +54,6 @@ export default function WidgetAppearance({ card, onChange, mediaColors }: { medi
   const pickColor = (hex: string) => onChange(off ? { offColor: hex } : { color: hex })
   const icons = catalog.filter(g => (category === 'Все' || g.category === category) && `${g.label} ${g.category}`.toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru')))
   return <section className="widget-appearance" aria-label="Оформление карточки">
-    <div className="widget-appearance-heading"><h3>Значок и цвет</h3></div>
       {stateful ? <div className="widget-state-picker" role="group" aria-label="Состояние карточки">{[false,true].map(inactive =>
         <button type="button" key={String(inactive)} aria-pressed={off===inactive} onClick={() => setEditOff(inactive)}>
           <i style={{background: inactive ? offColor : onColor}} />{card.kind === 'media' ? (inactive ? 'Без звука' : 'Со звуком') : (inactive ? 'Выключено' : 'Включено')}

@@ -1,6 +1,6 @@
 import WidgetSelect from './WidgetSelect'
-import { useEffect, useState, type DragEvent } from 'react'
-import { ArrowDown, ArrowUp, Check, GripVertical, Home, Pencil, Plus, Save, Send, Trash2 } from 'lucide-react'
+import { useEffect, useState, type DragEvent, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, GripVertical, Home, Pencil, Plus, Save, Send, Trash2 } from 'lucide-react'
 import WidgetAppearance, { WidgetGlyph, widgetColor, widgetIconId } from './WidgetAppearance'
 import WidgetChannel from './WidgetChannel'
 import { Button } from '@/components/ui/button'
@@ -9,18 +9,26 @@ import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { send, sendAsync, type AliceAccount } from './bridge'
 import AliceAccountPanel from './AliceAccountPanel'
-import { planAliceImport } from './aliceImport'
+import { planAliceImport, type AliceRoomDestinations } from './aliceImport'
+import MqttBrokerSettings, { type BrokerDraft } from './MqttBrokerSettings'
+import OverviewDisplaySettings from './OverviewDisplaySettings'
 import { defaultEncoderStep, defaultWidgets, maxWidgetCards as maxCards, newCard, type WidgetCard, type WidgetProfile, type WidgetSettings } from './widgets'
 
 type Drop = { id: string; position: 'before' | 'inside' | 'after' }
 const bytes = (text: string) => new TextEncoder().encode(text).length
-export default function WidgetEditor({ settings = defaultWidgets, busy, connected, mediaColors, alice, pairedWifi }: { mediaColors?: string[]; settings?: WidgetSettings; busy: boolean; connected: boolean; alice?: AliceAccount; pairedWifi: boolean }) {
+export type WidgetPage = 'widgets' | 'mqtt' | 'alice' | 'device'
+export default function WidgetEditor({ page, displayControls, onOpenAlice, settings = defaultWidgets, busy, connected, mediaColors, alice, pairedWifi }: {
+  page: WidgetPage; displayControls?: ReactNode; mediaColors?: string[]; settings?: WidgetSettings
+  busy: boolean; connected: boolean; alice?: AliceAccount; pairedWifi: boolean; onOpenAlice: () => void
+}) {
   const [profile, setProfile] = useState(() => structuredClone(settings.profile))
   const [broker, setBroker] = useState(() => ({ ...settings.broker, password: '', clearPassword: false }))
   const [selected, setSelected] = useState(profile.cards[0]?.id ?? ''), [dirty, setDirty] = useState(false), [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [inspectorTab, setInspectorTab] = useState('appearance')
   const [rename, setRename] = useState<{ id: string; name: string }>()
   const [dragging, setDragging] = useState('')
   const [drop, setDrop] = useState<Drop>()
@@ -42,7 +50,7 @@ export default function WidgetEditor({ settings = defaultWidgets, busy, connecte
     if (depthOf(parent) >= 6) { setError('Допустимо до шести уровней вложенности.'); return }
     const entry = kind === 'group' ? newCard(kind, parent) : { ...newCard(kind, parent), name: 'Новая карточка', mqtt: {} }
     setProfile(p => ({ ...p, cards: [...p.cards, entry] })); setSelected(entry.id); setDirty(true)
-    setRename({ id: entry.id, name: entry.name }); setError('')
+    setInspectorTab('appearance'); setRename({ id: entry.id, name: entry.name }); setError('')
   }
   const remove = () => {
     if (!card || profile.cards.length === 1) return
@@ -101,6 +109,16 @@ export default function WidgetEditor({ settings = defaultWidgets, busy, connecte
     if (!Number.isInteger(broker.port) || broker.port < 1 || broker.port > 65535) { setError('Укажите порт MQTT от 1 до 65535.'); return }
     if (bytes(draft.room) < 1 || bytes(draft.room) > 48) { setError('Название комнаты должно занимать 1–48 байт UTF-8.'); return }
     for (const entry of draft.cards) {
+      const thermostat = entry.thermostat
+      if (thermostat && (!Number.isFinite(thermostat.current) || thermostat.current < -80 || thermostat.current > 80 ||
+        !Number.isInteger(thermostat.target * 2) || thermostat.target < 10 || thermostat.target > 35)) {
+        setError(`Проверьте температуру карточки «${entry.name}». Цель задаётся от 10 до 35 °C с шагом 0,5 °C.`); return
+      }
+      if (entry.demoBrightness != null && (!Number.isInteger(entry.demoBrightness) || entry.demoBrightness < 0 || entry.demoBrightness > 100)) {
+        setError(`Укажите начальную яркость от 0 до 100 % для карточки «${entry.name}».`); return
+      }
+      if (entry.sensor && entry.mqtt && !entry.mqtt.rangeState?.trim()) { setError(`Укажите топик показания для карточки «${entry.name}».`); return }
+      if (entry.sensor?.demoValue != null && (!entry.sensor.demoValue.trim() || bytes(entry.sensor.demoValue) > 64)) { setError(`Проверьте демонстрационное показание карточки «${entry.name}».`); return }
       if (entry.alice && !entry.alice.deviceId) { setError(`Выберите устройство в Доме с Алисой для карточки «${entry.name}».`); return }
       if (entry.alice && !entry.alice.range && !entry.alice.toggle && !entry.alice.tapCommand && !entry.alice.property && !entry.alice.statusOnly && !entry.alice.holdScenario) { setError(`Выберите действие или показание для карточки «${entry.name}».`); return }
       if (!entry.name.trim() || bytes(entry.name) > 48) { setError('Название карточки должно занимать 1–48 байт UTF-8.'); return }
@@ -116,14 +134,17 @@ export default function WidgetEditor({ settings = defaultWidgets, busy, connecte
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Не удалось сохранить профиль.'); setDirty(true) }
     finally { setSaving(false) }
   }
-  const previewImport = () => alice?.connected ? planAliceImport(profile, alice, maxCards) : undefined
-  const importAlice = () => {
-    const importPlan = previewImport()
+  const previewImport = (destinations: AliceRoomDestinations) => alice?.connected ? planAliceImport(profile, alice, maxCards, destinations) : undefined
+  const importAlice = (destinations: AliceRoomDestinations) => {
+    const importPlan = previewImport(destinations)
     if (!importPlan || !importPlan.roomsAdded && !importPlan.devicesAdded) return
     setProfile(importPlan.profile)
     setSelected(importPlan.profile.cards[profile.cards.length]?.id ?? selected)
     setDirty(true)
-    void save(importPlan.profile)
+  }
+  const changeBroker = (fields: Partial<BrokerDraft>) => {
+    setBroker(previous => ({ ...previous, ...fields }))
+    setDirty(true)
   }
   const renderTree = (parent: string, depth = 0): React.ReactNode => profile.cards.filter(c => c.parent === parent).map(entry => (
     <div key={entry.id}>
@@ -137,10 +158,10 @@ export default function WidgetEditor({ settings = defaultWidgets, busy, connecte
           ref={input => { if (input && document.activeElement !== input) { input.focus(); input.select() } }}
           onChange={e => setRename({ id: entry.id, name: e.target.value })} onBlur={commitRename}
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); commitRename() } if (e.key === 'Escape') setRename(undefined) }} />
-          : <button className="widget-tree-item" onClick={() => setSelected(entry.id)}
+          : <button className="widget-tree-item" onClick={() => { setSelected(entry.id); if (entry.kind === 'group') setInspectorTab('appearance') }}
             onDoubleClick={() => setRename({ id: entry.id, name: entry.name })}>
             <span className="widget-tree-glyph" style={{ color: widgetColor(entry) }}><WidgetGlyph data={entry.artData} id={widgetIconId(entry)} size={18} /></span>
-            <span>{entry.name}</span>{entry.id === profile.start && <Home size={12} className="ml-auto" />}
+            <span title={entry.name}>{entry.name}</span>{entry.id === profile.start && <Home size={12} className="ml-auto" />}
           </button>}
         {selected === entry.id && entry.kind === 'group' && <span className="widget-tree-selection" aria-hidden="true" />}
       </div>
@@ -153,45 +174,72 @@ export default function WidgetEditor({ settings = defaultWidgets, busy, connecte
     <Button variant="ghost" size="icon" aria-label="Карточку ниже" onClick={() => move(1)}><ArrowDown /></Button>
     <Button variant="ghost" size="icon" aria-label="Удалить карточку" disabled={profile.cards.length <= 1} onClick={remove}><Trash2 /></Button>
   </div>
-  return <section className="widget-editor"><fieldset disabled={busy || saving}><div className="section-heading"><div><h2>Карточки вашей комнаты</h2></div><Badge variant="outline">{dirty ? 'Есть изменения' : settings.applied ? 'На устройстве' : settings.saved ? 'На ПК' : 'Новый профиль'}</Badge></div>
-    {error && <div className="notification" role="alert">{error}</div>}
-    <Card className="widget-profile-card"><div className="room-settings-grid"><div className="field"><Label htmlFor="room-name">Комната</Label><Input id="room-name" value={profile.room} onChange={e => { setProfile(p => ({ ...p, room: e.target.value })); setDirty(true) }} /></div><div className="field"><Label htmlFor="start-card">Стартовый экран</Label><WidgetSelect id="start-card" value={profile.start} options={profile.cards.map(c => ({ value: c.id, label: c.name }))} onChange={start => { setProfile(p => ({ ...p, start })); setDirty(true) }} /></div><div className="field">
-      <Label htmlFor="global-encoder-step">Общий шаг энкодера, % диапазона</Label>
-      <Input id="global-encoder-step" type="number" min={0.01} max={100} step="any" value={Number.isFinite(encoderStep) ? encoderStep : ''}
-        onChange={e => { setProfile(p => ({ ...p, encoderStepPercent: e.target.valueAsNumber })); setDirty(true) }} />
-    </div><div className="field"><Label htmlFor="overview-text-size">Размер подписей на панели</Label>
-      <WidgetSelect id="overview-text-size" value={String(profile.overviewTextSize ?? 18)}
-        options={[{ value: '16', label: 'Компактный' }, { value: '18', label: 'Обычный' }, { value: '22', label: 'Крупный' }]}
-        onChange={value => {
-          const size = Number(value)
-          if (size !== 16 && size !== 18 && size !== 22) return
-          setProfile(p => ({ ...p, overviewTextSize: size === 18 ? undefined : size }))
-          setDirty(true)
-        }} />
-    </div></div></Card>
-    <div className="widget-editor-columns">
-      <Card className="widget-tree">
-        <div className="widget-tree-header"><strong>Меню устройства</strong><span>{profile.cards.length}/{maxCards}</span></div>
-        <div className="widget-tree-scroll">{renderTree('')}</div>
-        {dragging && <div className={`widget-root-drop ${drop?.id === '' ? 'drop-inside' : ''}`}
-          onDragOver={event => previewDrop(event, { id: '', position: 'inside' })}
-          onDrop={event => placeCard(event, { id: '', position: 'inside' })}>В главное меню</div>}
-        <Separator />
-        {cardActions}
-        <div className="widget-add-actions">
-          <Button variant="outline" size="sm" disabled={busy || profile.cards.length >= maxCards} onClick={() => add('group')}><Plus size={13} />Группа</Button>
-          <Button variant="outline" size="sm" disabled={busy || profile.cards.length >= maxCards} onClick={() => add('light')}><Plus size={13} />Карточка</Button>
+  return <section className="widget-editor">
+    <fieldset disabled={busy || saving} className="workspace-fields">
+      <div className="workspace-toolbar">
+        <Badge variant="outline">{dirty ? 'Есть изменения' : settings.applied ? 'На устройстве' : settings.saved ? 'На ПК' : 'Новый профиль'}</Badge>
+        <div className="widget-save-row">
+          <Button variant="outline" disabled={!connected || dirty || busy || saving} onClick={() => send('profileSend')}><Send />Передать повторно</Button>
+          <Button disabled={busy || saving} onClick={() => void save()}><Save />{connected ? 'Сохранить и передать' : 'Сохранить на ПК'}</Button>
         </div>
-      </Card>
-      <Card className="widget-card-form">{card ? <>
-        <WidgetAppearance mediaColors={mediaColors} key={card.id} card={card} onChange={changeCard} />
-
-      </> : <p>Выберите карточку.</p>}</Card>
-    </div>
-    {card && card.kind !== 'group' && <Card className="widget-binding-card"><h3>{card.demoInitialOn != null ? 'Демонстрация' : card.alice ? 'Дом с Алисой' : card.kind === 'media' ? 'Управление' : 'Каналы MQTT'} · {card.name}</h3>
-      <WidgetChannel key={card.id} account={alice} card={card} encoderStep={encoderStep} onChange={changeCard} /></Card>}
-    <AliceAccountPanel key={settings.deviceId} account={alice} paired={pairedWifi} previewImport={previewImport} onImport={importAlice} />
-    <Card className="widget-broker"><h3>Подключение к MQTT-брокеру</h3><div className="widget-profile-fields"><div className="field"><Label htmlFor="broker-host">Адрес брокера</Label><Input id="broker-host" placeholder="192.168.1.10" value={broker.host} onChange={e => { setBroker(b => ({ ...b, host: e.target.value })); setDirty(true) }} /></div><div className="field"><Label htmlFor="broker-port">Порт MQTT</Label><Input id="broker-port" type="number" min={1} max={65535} value={broker.port} onChange={e => { setBroker(b => ({ ...b, port: e.target.valueAsNumber })); setDirty(true) }} /></div></div><div className="widget-profile-fields"><div className="field"><Label htmlFor="broker-user">Пользователь MQTT</Label><Input id="broker-user" autoComplete="off" value={broker.username} onChange={e => { setBroker(b => ({ ...b, username: e.target.value })); setDirty(true) }} /></div><div className="field"><Label htmlFor="broker-password">Пароль MQTT</Label><Input id="broker-password" type="password" autoComplete="off" placeholder={settings.broker.passwordSet ? 'Сохранён · пустое поле оставит прежний' : 'Пароль'} value={broker.password} onChange={e => { setBroker(b => ({ ...b, password: e.target.value, clearPassword: false })); setDirty(true) }} /></div></div>{settings.broker.passwordSet && <Button variant="ghost" size="sm" onClick={() => { setBroker(b => ({ ...b, password: '', clearPassword: true })); setDirty(true) }}>{broker.clearPassword ? <Check /> : <Trash2 />}Удалить сохранённый пароль</Button>}</Card>
-    <div className="widget-save-row"><Button variant="outline" disabled={busy || !connected || dirty} onClick={() => send('profileSend')}><Send />Передать повторно</Button><Button disabled={busy} onClick={() => void save()}><Save />{connected ? 'Сохранить и передать' : 'Сохранить на ПК'}</Button></div>
-  </fieldset></section>
+      </div>
+      {error && <div className="notification" role="alert">{error}</div>}
+      {page === 'widgets' && <>
+        <Card className="widget-profile-card">
+          <div className="room-settings-grid">
+            <div className="field"><Label htmlFor="room-name">Название комнаты</Label>
+              <Input id="room-name" value={profile.room} onChange={e => { setProfile(p => ({ ...p, room: e.target.value })); setDirty(true) }} /></div>
+            <div className="field"><Label htmlFor="start-card">Стартовый экран</Label>
+              <WidgetSelect id="start-card" value={profile.start} options={profile.cards.map(c => ({ value: c.id, label: c.name }))}
+                onChange={start => { setProfile(p => ({ ...p, start })); setDirty(true) }} /></div>
+          </div>
+        </Card>
+        <div className="widget-editor-columns">
+          <Card className="widget-tree">
+            <div className="widget-tree-header"><strong>Меню устройства</strong><span>{profile.cards.length}/{maxCards}</span></div>
+            <div className="widget-tree-scroll">{renderTree('')}</div>
+            {dragging && <div className={`widget-root-drop ${drop?.id === '' ? 'drop-inside' : ''}`}
+              onDragOver={event => previewDrop(event, { id: '', position: 'inside' })}
+              onDrop={event => placeCard(event, { id: '', position: 'inside' })}>В главное меню</div>}
+            <Separator />
+            {cardActions}
+            <div className="widget-add-actions">
+              <Button variant="outline" size="sm" disabled={busy || profile.cards.length >= maxCards} onClick={() => add('group')}><Plus size={13} />Группа</Button>
+              <Button variant="outline" size="sm" disabled={busy || profile.cards.length >= maxCards} onClick={() => add('light')}><Plus size={13} />Карточка</Button>
+            </div>
+          </Card>
+          <Card className="widget-card-form">
+            {card ? <>
+              <h2 className="inspector-name">{card.name}</h2>
+              <Tabs value={card.kind === 'group' ? 'appearance' : inspectorTab} onValueChange={setInspectorTab}>
+                <TabsList aria-label="Настройки карточки">
+                  <TabsTrigger value="appearance">Значок и цвет</TabsTrigger>
+                  {card.kind !== 'group' && <TabsTrigger value="binding">Привязка</TabsTrigger>}
+                </TabsList>
+                <TabsContent value="appearance"><WidgetAppearance mediaColors={mediaColors} key={card.id} card={card} onChange={changeCard} /></TabsContent>
+                {card.kind !== 'group' && <TabsContent value="binding">
+                  <WidgetChannel key={card.id} account={alice} card={card} encoderStep={encoderStep} onChange={changeCard} onOpenAlice={onOpenAlice} />
+                </TabsContent>}
+              </Tabs>
+            </> : <p>Выберите карточку.</p>}
+          </Card>
+        </div>
+      </>}
+      {page === 'mqtt' && <MqttBrokerSettings broker={broker} onChange={changeBroker} />}
+      {page === 'alice' && <AliceAccountPanel key={settings.deviceId} account={alice} paired={pairedWifi}
+        rooms={profile.cards.filter(c => c.kind === 'group' && depthOf(c.id) < 6).map(c => ({ id: c.id, name: c.name }))}
+        previewImport={previewImport} onImport={importAlice} />}
+      {page === 'device' && <>
+        <OverviewDisplaySettings size={profile.overviewTextSize} onChange={overviewTextSize => {
+          setProfile(p => ({ ...p, overviewTextSize })); setDirty(true)
+        }} />
+        <Card className="widget-broker">
+          <div className="field"><Label htmlFor="global-encoder-step">Общий шаг энкодера, % диапазона</Label>
+            <Input id="global-encoder-step" type="number" min={0.01} max={100} step="any" value={Number.isFinite(encoderStep) ? encoderStep : ''}
+              onChange={event => { setProfile(p => ({ ...p, encoderStepPercent: event.target.valueAsNumber })); setDirty(true) }} /></div>
+        </Card>
+      </>}
+    </fieldset>
+    {page === 'device' && displayControls}
+  </section>
 }

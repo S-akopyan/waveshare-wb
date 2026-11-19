@@ -149,7 +149,7 @@ static void setupWeb()
   {
     if (!authorizeHttp()) { web.send(401, "text/plain", "Unauthorized"); return; }
     cJSON *info = cJSON_CreateObject();
-    cJSON_AddStringToObject(info, "firmware", "MediaKnob-0.19.11");
+    cJSON_AddStringToObject(info, "firmware", "MediaKnob-0.19.24");
     cJSON_AddStringToObject(info, "deviceId", WiFi.macAddress().c_str());
     cJSON_AddStringToObject(info, "chip", "esp32s3");
     iconDiagnostics(info);
@@ -287,7 +287,7 @@ static void tcpLine()
   cJSON *greeting = cJSON_CreateObject();
   cJSON_AddStringToObject(greeting,"type","hello"); cJSON_AddNumberToObject(greeting,"version",1);
   cJSON_AddBoolToObject(greeting,"authenticated",true); cJSON_AddStringToObject(greeting,"proof",deviceProof.c_str());
-  cJSON_AddStringToObject(greeting,"firmware","MediaKnob-0.19.11"); cJSON_AddNumberToObject(greeting,"brightness",powerBrightness());
+  cJSON_AddStringToObject(greeting,"firmware","MediaKnob-0.19.24"); cJSON_AddNumberToObject(greeting,"brightness",powerBrightness());
   powerAddState(greeting); char *greetingJson = cJSON_PrintUnformatted(greeting);
   if (greetingJson) { peer.println(greetingJson); cJSON_free(greetingJson); } cJSON_Delete(greeting);
   if (apActive && WiFi.status() == WL_CONNECTED) { WiFi.softAPdisconnect(true); apActive = false; }
@@ -296,7 +296,10 @@ static void tcpLine()
 void networkLoop()
 {
   web.handleClient();
-  if (rebootAt && (int32_t)(millis() - rebootAt) >= 0) ESP.restart();
+  if (rebootAt && (int32_t)(millis() - rebootAt) >= 0) {
+    powerBlankForRestart();
+    ESP.restart();
+  }
   if (WiFi.status() == WL_CONNECTED)
   {
     if (!wifiReported)
