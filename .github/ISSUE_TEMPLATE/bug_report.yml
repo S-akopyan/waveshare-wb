@@ -1,0 +1,21 @@
+name: Ошибка
+description: Проблема в приложении или на устройстве
+body:
+  - type: input
+    id: versions
+    attributes:
+      label: Модель платы и версии
+      description: Версия прошивки, Windows и способ подключения (USB или Wi-Fi).
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как воспроизвести
+      description: Что сделали, что ожидали и что получилось. Удалите пароли, токены и коды сопряжения из логов.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Фото, логи и подробности
