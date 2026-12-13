@@ -4,14 +4,15 @@ using Waveshare.Core;
 
 using var fixture = JsonDocument.Parse("""
 {
-  "status":"ok","rooms":[{"id":"room","name":"Гостиная"},{"id":"second","name":"Гостиная","devices":["unknown"]}],
+  "status":"ok","households":[{"id":"home","name":"Квартира"},{"id":"country","name":"Дача"}],
+  "rooms":[{"id":"room","name":"Гостиная","household_id":"home"},{"id":"second","name":"Гостиная","household_id":"country","devices":["unknown"]}],
   "devices":[
     {"id":"sensor","room":"room","properties":[
       {"type":"devices.properties.float","parameters":{"instance":"temperature","unit":"unit.temperature.celsius"}},
       {"type":"devices.properties.event","parameters":{"instance":"open"}},
       {"type":"devices.properties.float","parameters":{"instance":"pm2.5_density","unit":"unit.density.mcg_m3"}}]},
     {"id":"unknown","capabilities":[{"type":"vendor.custom"}]},
-    {"id":"ir","capabilities":[
+    {"id":"ir","household_id":"country","room":null,"capabilities":[
       {"type":"devices.capabilities.on_off","retrievable":false,"parameters":{"split":true}},
       {"type":"devices.capabilities.range","parameters":{"instance":"channel","random_access":false,"range":{"precision":2}}},
       {"type":"devices.capabilities.range","retrievable":false,"parameters":{"instance":"volume","range":{"min":3,"max":10,"precision":2}}},
@@ -36,6 +37,11 @@ Check(devices.Count == 7 && devices["sensor"].Room == "Гостиная", "Senso
 Check(catalog.Rooms.Select(room => room.Id).SequenceEqual(["room", "second"]) &&
     devices["sensor"].RoomId == "room" && devices["unknown"].RoomId == "second",
     "Room IDs survive duplicate names and membership-only responses");
+Check(catalog.Households.Select(home => home.Name).SequenceEqual(["Квартира", "Дача"]) &&
+    catalog.Rooms.Select(room => room.HouseholdId).SequenceEqual(["home", "country"]) &&
+    devices["sensor"].HouseholdId == "home" && devices["unknown"].HouseholdId == "country" &&
+    devices["ir"] is { HouseholdId: "country", RoomId: "" },
+    "Households survive direct references, room membership and unassigned devices");
 Check(devices["sensor"].Properties.Select(p => (p.Type, p.Unit)).SequenceEqual([("float", "°C"), ("event", ""), ("float", "мкг/м³")]), "Sensor metadata");
 Check(devices["unknown"].Unsupported.SequenceEqual(["vendor.custom"]), "Unknown capabilities");
 var ir = devices["ir"];

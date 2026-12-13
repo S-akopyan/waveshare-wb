@@ -2,7 +2,7 @@ import type { AliceCommand, AliceProperty, WidgetSettings } from './widgets'
 export type Channel = { id: string; name: string; volume: number | null; muted: boolean; available: boolean; iconUrl: string }
 export type AliceRange = { instance: string; relative?: boolean; min: number; max: number; step: number; unit: string }
 export type AliceDevice = {
-  id: string; name: string; room: string; roomId?: string; type?: string; toggle: boolean; powerButton?: boolean; ranges: AliceRange[]
+  id: string; name: string; room: string; roomId?: string; householdId?: string; type?: string; toggle: boolean; powerButton?: boolean; ranges: AliceRange[]
   commands?: (AliceCommand & { label: string; min?: number; max?: number; step?: number })[]
   properties?: (AliceProperty & { label: string })[]
   unsupported?: string[]
@@ -10,7 +10,8 @@ export type AliceDevice = {
 export type AliceAccount = {
   connected: boolean; clientId: string
   devices: AliceDevice[]
-  rooms?: { id: string; name: string }[]
+  rooms?: { id: string; name: string; householdId?: string }[]
+  households?: { id: string; name: string }[]
   scenarios: { id: string; name: string }[]
 }
 export type Snapshot = { alice?: AliceAccount; mediaColors?: string; selectedId: string; channels: Channel[]; connection: { batteryPercent?: number | null; externalPower?: boolean | null; connected: boolean; mode: string; host: string; port: string; ports: string[]; paired: boolean; firmware: string; status: string; brightness: number | null; sleepSeconds: number | null; hapticsEnabled: boolean | null; hapticsAvailable: boolean | null; displaySleeping: boolean | null }; media: { title: string; artist: string; playback: string; position: number; duration: number }; widgets?: WidgetSettings; busy: boolean; notice: string }

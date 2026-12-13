@@ -54,16 +54,40 @@ function createDevice(device: AliceDevice, id: string, parent: string): WidgetCa
 
 type Destination = 'create' | 'skip' | `group:${string}`
 export type AliceRoomDestinations = Record<string, Destination>
-const deviceRoomKey = (device: AliceDevice) => device.roomId ? `id:${device.roomId}` : device.room ? `name:${device.room}` : 'unassigned'
+const deviceRoomKey = (device: AliceDevice) => {
+  if (device.roomId) return `id:${device.roomId}`
+  const fallback = device.room ? `name:${device.room}` : 'unassigned'
+  return device.householdId ? `household:${device.householdId}:${fallback}` : fallback
+}
 
-export function aliceImportRooms(account: AliceAccount) {
-  const rooms = new Map(account.rooms?.map(room => [`id:${room.id}`, { name: room.name, count: 0 }]))
+type CatalogRoom = { name: string; householdId: string; devices: AliceDevice[] }
+
+function aliceImportRooms(account: AliceAccount) {
+  const rooms = new Map<string, CatalogRoom>(account.rooms?.map(room => [
+    `id:${room.id}`, { name: room.name || 'Комната без названия', householdId: room.householdId || '', devices: [] },
+  ]))
   for (const device of account.devices) {
     const key = deviceRoomKey(device)
-    if (!rooms.has(key)) rooms.set(key, { name: device.room || 'Без комнаты', count: 0 })
-    rooms.get(key)!.count++
+    const room = rooms.get(key) ?? { name: device.room || 'Без комнаты', householdId: '', devices: [] }
+    if (!room.householdId) room.householdId = device.householdId || ''
+    room.devices.push(device)
+    rooms.set(key, room)
   }
   return rooms
+}
+
+export function aliceCatalogHomes(account: AliceAccount) {
+  const homes = new Map<string, { name: string; rooms: [string, CatalogRoom][] }>(account.households?.map(home => [
+    home.id, { name: home.name || 'Дом без названия', rooms: [] },
+  ]))
+  for (const [key, room] of aliceImportRooms(account)) {
+    const home = homes.get(room.householdId) ?? {
+      name: room.householdId ? 'Дом без названия' : homes.size ? 'Без дома' : 'Устройства Яндекса', rooms: [],
+    }
+    home.rooms.push([key, room])
+    homes.set(room.householdId, home)
+  }
+  return homes
 }
 
 export function planAliceImport(profile: WidgetProfile, account: AliceAccount, limit = maxWidgetCards, destinations: AliceRoomDestinations = {}) {
@@ -132,7 +156,7 @@ export function planAliceImport(profile: WidgetProfile, account: AliceAccount, l
   for (const [key, roomInfo] of roomNames) {
     // Rooms with devices were already considered, including when a device
     // was manually bound to a different group.
-    if (roomInfo.count) continue
+    if (roomInfo.devices.length) continue
     const room = prepareRoom(key, roomInfo.name)
     if (!room || room.existing) continue
     if (cards.length >= limit) {

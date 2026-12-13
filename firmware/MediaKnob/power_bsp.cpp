@@ -8,6 +8,11 @@
 #include <driver/i2c.h>
 #include <driver/ledc.h>
 #include <freertos/semphr.h>
+#include <driver/rtc_io.h>
+#include <driver/usb_serial_jtag.h>
+#include <esp_sleep.h>
+#include <esp_wifi.h>
+#include <WiFi.h>
 
 static Preferences settings;
 static PowerInputPolicy input = {};
@@ -18,6 +23,13 @@ static HapticCue lastCue = HapticCue::Tap;
 static uint8_t statusRegister, feedbackRegister, control2Register, control3Register, modeRegister, libraryRegister;
 static bool effectPlayed, panelControlOk;
 static bool bootDisplayRevealed;
+static constexpr gpio_num_t touchInterrupt = GPIO_NUM_9, encoderRight = GPIO_NUM_8, encoderLeft = GPIO_NUM_7;
+static esp_sleep_wakeup_cause_t wakeCause;
+static RTC_DATA_ATTR uint32_t lastDeepIdleMs;
+static uint32_t batterySince;
+static bool batteryPresent;
+static uint32_t supplyCalibration;
+static unsigned supplyDisagreements;
 static uint32_t bootFadeAt, bootBacklightOnUs, bootFadeDoneUs;
 static constexpr uint32_t bootFadeDurationMs = 180;
 static constexpr uint32_t bootHapticLimitMs = 3000, bootHapticSampleMs = 1000;
@@ -137,14 +149,14 @@ void powerHaptic(HapticCue cue)
 }
 static void setSleeping(bool sleeping)
 {
-  // No ESP deep sleep: networking, OTA, touch polling and MQTT stay active.
   input.sleeping = sleeping;
+  WiFi.setSleep(sleeping && batteryPresent);
   if (sleeping) setUpdutySubdivide(0);
   panelControlOk = bootDisplayRevealed && lcd_set_display_sleep(sleeping);
   if (!sleeping)
   {
     if (bootFadeDoneUs) setUpdutySubdivide((savedBrightness * 255 + 50) / 100);
-    lv_obj_invalidate(lv_scr_act()); powerHaptic(HapticCue::Wake);
+    lv_obj_invalidate(lv_scr_act());
   }
   changed = true;
 }
@@ -172,8 +184,19 @@ void powerBlankForRestart()
 }
 void powerBegin(int brightness)
 {
+  wakeCause = esp_sleep_get_wakeup_cause();
+  bool wokeFromInput = wakeCause == ESP_SLEEP_WAKEUP_EXT0 || wakeCause == ESP_SLEEP_WAKEUP_EXT1;
+  if (wokeFromInput) {
+    rtc_gpio_deinit(touchInterrupt);
+    rtc_gpio_deinit(encoderRight);
+    rtc_gpio_deinit(encoderLeft);
+    input.swallowTouch = true;
+    input.swallowKnob = true;
+  }
+  pinMode(touchInterrupt, INPUT_PULLUP);
   savedBrightness = brightness; input.lastInput = millis(); input.sleepSeconds = 30;
   settings.begin("display", false);
+  supplyCalibration = settings.getUInt("supplyCal", 0);
   uint8_t data[4];
   if (settings.getBytesLength("power") == sizeof(data) && settings.getBytes("power", data, sizeof(data)) == sizeof(data) && data[0] == 1)
   {
@@ -181,7 +204,7 @@ void powerBegin(int brightness)
     if (powerTimeoutAllowed(seconds) && data[3] <= 1) { input.sleepSeconds = seconds; enabled = data[3] != 0; }
   }
   initHaptics(); ready = true;
-  if (enabled && available) {
+  if (!wokeFromInput && enabled && available) {
     bootHapticMutex = xSemaphoreCreateMutexStatic(&bootHapticMutexBuffer);
     if (bootHapticMutex) {
       bootHapticActive = true;
@@ -191,6 +214,23 @@ void powerBegin(int brightness)
   }
 }
 extern "C" bool powerDisplaySleeping() { return ready && input.sleeping; }
+void powerEncoderReady() { input.lastKnob = millis(); }
+void powerShowWakeFrame()
+{
+  if (wakeCause != ESP_SLEEP_WAKEUP_EXT0 && wakeCause != ESP_SLEEP_WAKEUP_EXT1) return;
+  lv_obj_t *screen = lv_scr_act();
+  lv_obj_set_style_bg_color(screen, lv_color_hex(0x09090B), 0);
+  lv_obj_t *mark = lv_label_create(screen);
+  lv_label_set_text(mark, LV_SYMBOL_POWER);
+  lv_obj_set_style_text_color(mark, lv_color_hex(0x93C5FD), 0);
+  lv_obj_center(mark);
+  if (lcd_reveal_boot_frame()) {
+    bootDisplayRevealed = panelControlOk = true;
+    setUpdutySubdivide((savedBrightness * 255 + 50) / 100);
+    bootBacklightOnUs = bootFadeDoneUs = (uint32_t)esp_timer_get_time();
+  }
+  lv_obj_del(mark);
+}
 extern "C" bool powerTouchInput(bool pressed)
 {
   if (!ready) return pressed;
@@ -208,6 +248,15 @@ bool powerKnobInput()
 }
 static int batteryPercent=-1, batteryMv, warnedBand;
 static bool externalPower;
+bool powerCalibrateSupply(int cellMv, int cableMv)
+{
+  if (cellMv < 2500 || cellMv > 4300 || cableMv > 5500 || cableMv < cellMv + 300) return false;
+  const uint32_t packed = (uint32_t)cellMv << 16 | (uint32_t)cableMv;
+  if (packed != supplyCalibration && settings.putUInt("supplyCal", packed) != sizeof(packed)) return false;
+  supplyCalibration = packed;
+  supplyDisagreements = 0;
+  return true;
+}
 static void sampleBattery()
 {
   static uint32_t sampledAt;
@@ -225,7 +274,18 @@ static void sampleBattery()
     for(int j=i;j>0 && samples[j]<samples[j-1];j--){int t=samples[j];samples[j]=samples[j-1];samples[j-1]=t;}
   }
   batteryMv=samples[2];
-  const bool usb=batteryMv>(externalPower ? 4300 : 4350) && batteryMv<5600;
+  const int cellRef = supplyCalibration >> 16, cableRef = supplyCalibration & 0xffff;
+  const int threshold = supplyCalibration ? cellRef + (cableRef - cellRef) * (externalPower ? 40 : 65) / 100
+                                          : (externalPower ? 4300 : 4350);
+  const bool host = usb_serial_jtag_is_connected();
+  const bool candidate = host || (batteryMv > threshold && batteryMv < 5600);
+  if (candidate != externalPower) ++supplyDisagreements;
+  else supplyDisagreements = 0;
+  const bool usb = host || (supplyDisagreements >= 2 ? candidate : externalPower);
+  if (usb != externalPower) supplyDisagreements = 0;
+  const bool onCell = !usb && batteryMv >= 2500 && batteryMv <= 4300;
+  if (onCell && !batteryPresent) batterySince = now;
+  batteryPresent = onCell;
   if(usb || batteryMv<2500 || batteryMv>5500)filteredMv=0;
   else filteredMv=filteredMv ? (filteredMv*3+batteryMv+2)/4 : batteryMv;
   const int percent=filteredMv ? batteryEstimate(filteredMv) : -1;
@@ -236,16 +296,38 @@ static void sampleBattery()
     powerHaptic(HapticCue::Warning);
   }
   if(percent==batteryPercent && usb==externalPower)return;
+  if (usb != externalPower) {
+    input.lastInput = now;
+    if (input.sleeping) setSleeping(false);
+  }
   batteryPercent=percent;externalPower=usb;changed=true;
 
+}
+static void enterBatterySleep()
+{
+  // Each direction has its own active-low contact with a board pull-up.
+  if (!gpio_get_level(encoderRight) || !gpio_get_level(encoderLeft)) return;
+  const int touchIdle = gpio_get_level(touchInterrupt);
+  if (esp_sleep_enable_ext0_wakeup(touchInterrupt, !touchIdle) != ESP_OK ||
+      esp_sleep_enable_ext1_wakeup_io((1ULL << encoderRight) | (1ULL << encoderLeft), ESP_EXT1_WAKEUP_ANY_LOW) != ESP_OK) return;
+  rtc_gpio_pullup_en(touchInterrupt);
+  if (available) writeReg(hapticModeReg, 0x40); // DRV2605 standby
+  lastDeepIdleMs = millis() - input.lastInput;
+  WiFi.mode(WIFI_OFF);
+  esp_deep_sleep_start();
 }
 void powerLoop(bool inhibited)
 {
   if (!ready) return;
   revealBootDisplay();
   sampleBattery();
-  if (inhibited) { input.lastInput = millis(); if (input.sleeping) setSleeping(false); }
-  if (powerIdleDue(input, millis(), inhibited)) setSleeping(true);
+  const bool keepAwake = inhibited || (!externalPower && !batteryPresent);
+  if (keepAwake) { input.lastInput = millis(); if (input.sleeping) setSleeping(false); }
+  if (powerIdleDue(input, millis(), keepAwake, externalPower)) setSleeping(true);
+  const uint32_t now = millis();
+  if (!inhibited && input.sleeping && !input.touchActive && batteryPresent &&
+      now - batterySince >= 300000U && now - input.lastInput >= 300000U)
+    enterBatterySleep();
 }
 void powerSetBrightness(int brightness)
 {
@@ -273,7 +355,7 @@ int powerReceive(cJSON *message)
     stopBootHaptics();
     if (available && !writeReg(0x0c,0)) available = false;
   }
-  if (!input.sleepSeconds && input.sleeping) { input.lastInput = millis(); setSleeping(false); }
+  if (!externalPower && !input.sleepSeconds && input.sleeping) { input.lastInput = millis(); setSleeping(false); }
   return 1;
 }
 bool powerTakeChanged() { bool result = changed; changed = false; return result; }
@@ -290,6 +372,14 @@ void powerDiagnostics(cJSON *root)
 {
   powerAddState(root);
   cJSON_AddNumberToObject(root,"batteryMillivolts",batteryMv);
+  cJSON_AddBoolToObject(root,"usbHostDetected",usb_serial_jtag_is_connected());
+  cJSON_AddNumberToObject(root,"supplyCellRefMv",supplyCalibration >> 16);
+  cJSON_AddNumberToObject(root,"supplyCableRefMv",supplyCalibration & 0xffff);
+  wifi_ps_type_t wifiPs;
+  if (esp_wifi_get_ps(&wifiPs) == ESP_OK) cJSON_AddBoolToObject(root,"wifiPowerSave",wifiPs != WIFI_PS_NONE);
+  cJSON_AddStringToObject(root,"wakeSource",wakeCause == ESP_SLEEP_WAKEUP_EXT0 ? "touch" :
+    wakeCause == ESP_SLEEP_WAKEUP_EXT1 ? "encoder" : "startup");
+  cJSON_AddNumberToObject(root,"lastDeepIdleMs",lastDeepIdleMs);
   cJSON_AddNumberToObject(root,"displayPwm",ledc_get_duty(LEDC_LOW_SPEED_MODE,LEDC_CHANNEL_1));
   cJSON_AddNumberToObject(root,"bootBacklightOnUs",bootBacklightOnUs);
   cJSON_AddNumberToObject(root,"bootFadeDoneUs",bootFadeDoneUs);

@@ -42,10 +42,9 @@ test('Alice account login, catalog and mixed profile survive disconnection', asy
   await login.click()
   await result(true)
   await update(account)
-  const importDialog = page.getByRole('dialog', { name: 'Импортировать комнаты и устройства?' })
-  await expect(importDialog).toBeVisible()
-  await importDialog.getByRole('button', { name: 'Пропустить' }).click()
-  await page.getByRole('button', { name: 'Обновить каталог' }).click()
+  await expect(page.getByRole('heading', { name: 'Кабинет' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Добавить в черновик' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Обновить', exact: true }).click()
   expect(await page.evaluate(() => (window as unknown as {commands: object[]}).commands.at(-1))).toMatchObject({ action: 'aliceCatalog' })
   await result(true)
   await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
@@ -90,29 +89,49 @@ test('Alice account login, catalog and mixed profile survive disconnection', asy
     .commands.findLast(c => c.action === 'profileSave')!.profile.cards.find(c => c.id === 'media'))
   expect(reverted?.alice).toBeUndefined()
 })
-test('Alice imports bound cards into a selected existing group', async ({ page }) => {
+test('Alice groups devices by home and imports selected rooms into existing groups', async ({ page }) => {
   const alice: AliceAccount = {
     connected: true, clientId: '', scenarios: [],
-    rooms: [{ id: 'office', name: 'Кабинет' }],
+    households: [{ id: 'home', name: 'Квартира' }, { id: 'country', name: 'Дача' }],
+    rooms: [{ id: 'office', name: 'Кабинет', householdId: 'home' }, { id: 'studio', name: 'Кабинет', householdId: 'country' }],
     devices: [{
       id: 'office-light', name: 'Лампа', room: 'Кабинет', roomId: 'office', type: 'devices.types.light.lamp', toggle: true,
       ranges: [{ instance: 'brightness', min: 1, max: 100, step: 1, unit: '%' }],
-    }],
+    }, { id: 'studio-light', name: 'Торшер', room: 'Кабинет', roomId: 'studio', householdId: 'country', toggle: true, ranges: [] },
+    { id: 'vacuum', name: 'Пылесос', room: '', householdId: 'country', toggle: true, ranges: [] }],
   }
   await page.evaluate(payload => (window as unknown as { pushNative: (message: unknown) => void }).pushNative({ type: 'state', payload }), { ...snapshot, alice })
   await page.getByRole('navigation', { name: 'Разделы' }).getByRole('button', { name: 'Дом с Алисой', exact: true }).click()
-  await page.getByRole('button', { name: 'Импортировать комнаты и устройства', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Импортировать комнаты и устройства?' })
-  await dialog.getByLabel(/Кабинет/).selectOption('group:lighting')
-  await dialog.getByRole('button', { name: 'Добавить в черновик' }).click()
+  const home = page.getByRole('region', { name: 'Квартира' })
+  const country = page.getByRole('region', { name: 'Дача' })
+  await expect(home.getByText('Лампа', { exact: true })).toBeVisible()
+  await expect(country.getByText('Торшер', { exact: true })).toBeVisible()
+  await expect(country.getByRole('heading', { name: 'Без комнаты' })).toBeVisible()
+  await expect(country.getByText('Пылесос', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Сохранить и передать' })).toHaveCount(0)
+  const destination = home.getByRole('combobox', { name: 'Группа на панели' })
+  await expect(destination).toHaveText('Создать группу')
+  await destination.click()
+  const existing = page.getByRole('option', { name: 'Освещение', exact: true })
+  await expect(existing).toBeVisible()
+  await expect(existing).toHaveCSS('color', 'rgb(250, 250, 250)')
+  await existing.click()
+  await expect(destination).toHaveText('Освещение')
+  for (const select of await country.getByRole('combobox').all()) {
+    await select.click()
+    await page.getByRole('option', { name: 'Пропустить', exact: true }).click()
+  }
+  await page.getByRole('button', { name: 'Добавить в черновик' }).click()
   expect(await page.evaluate(() => (window as unknown as { commands: {action: string}[] }).commands.some(command => command.action === 'profileSave'))).toBe(false)
-  await page.getByRole('button', { name: 'Карточки и комнаты', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Карточки и комнаты' })).toBeVisible()
+  await expect(page.getByText('Несохранённые изменения')).toBeVisible()
   await page.getByRole('button', { name: 'Сохранить и передать' }).click()
   const saved = await page.evaluate(() => {
     const native = window as unknown as { commands: { action: string; profile: { cards: WidgetCard[] } }[] }
     return native.commands.findLast(command => command.action === 'profileSave')!.profile.cards
   })
   expect(saved.some(card => card.name === 'Кабинет')).toBe(false)
+  expect(saved.some(card => card.name === 'Торшер' || card.name === 'Пылесос')).toBe(false)
   expect(saved.find(card => card.name === 'Лампа')).toMatchObject({
     parent: 'lighting', alice: { deviceId: 'office-light', toggle: true, range: 'brightness' },
   })
@@ -469,7 +488,7 @@ test('failed profile acknowledgement preserves dirty draft and entered secret', 
   await page.getByRole('button', { name: 'Сохранить и передать', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('Профиль не принят')
   await expect(page.getByLabel('Пароль MQTT', { exact: true })).toHaveValue('test-only-unsaved')
-  await expect(page.getByText('Есть изменения', { exact: true })).toBeVisible()
+  await expect(page.getByText('Несохранённые изменения', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Передать повторно', exact: true })).toBeDisabled()
 })
 

@@ -4,10 +4,10 @@ function compile(name,args) {
   const start=source.indexOf('{',source.indexOf(` ${name}(`)); let depth=1,end=start+1;
   for(;depth;end++){if(source[end]==='{')depth++;if(source[end]==='}')depth--;}
   const body=source.slice(start+1,end-1).replace(/\(uint32_t\)\(now - (p\.\w+)\)/g,'((now - $1) >>> 0)').replace(/\(uint32_t\)/g,'');
-  return new Function(...args,body);
+  return new Function(...args,body.replace('const unsigned seconds', 'const seconds'));
 }
 const valid=compile('powerTimeoutAllowed',['seconds']);
-const idleRaw=compile('powerIdleDue',['p','now','inhibited']);
+const idleRaw=compile('powerIdleDue',['p','now','inhibited','externalPower']);
 const idle=(...args)=>!!idleRaw(...args);
 const touch=compile('powerPolicyTouch',['p','pressed','now']);
 const knob=compile('powerPolicyKnob',['p','now']);
@@ -17,6 +17,9 @@ for(const seconds of [-1,1,14,16,600])assert.equal(valid(seconds),false);
 let p=fresh();assert.equal(idle(p,60099,false),false);assert.equal(idle(p,60100,false),true);
 assert.equal(idle(p,60100,true),false,'AP/OTA inhibits sleep');
 p.sleepSeconds=0;assert.equal(idle(p,999999,false),false,'disabled sleep');
+assert.equal(idle(p,30099,false,true),false);
+assert.equal(idle(p,30100,false,true),true,'USB display blanks after 30 seconds even when battery timeout is disabled');
+assert.equal(idle(p,30100,true,true),false,'OTA keeps USB display awake');
 p=fresh();touch(p,true,60090);assert.equal(idle(p,999999,false),false,'held contact cannot sleep');
 p=fresh();p.sleeping=true;assert.equal(touch(p,true,60100),false,'first touch only wakes');
 assert.equal(p.sleeping,false);assert.equal(touch(p,true,60500),false,'entire held contact consumed');
@@ -34,6 +37,30 @@ assert.match(lcd,/getTouch\(&tp_x,&tp_y\);\s*if \(!powerTouchInput/,'touch polli
 const main=fs.readFileSync(path.join(__dirname,'../MediaKnob/MediaKnob.ino'),'utf8');
 assert.match(main,/displaySettings\.putUChar\("brightness", displayBrightness\);\s*}\s*powerSetBrightness\(displayBrightness\);/,'same-value brightness must still wake');
 const implementation=fs.readFileSync(path.join(__dirname,'../MediaKnob/power_bsp.cpp'),'utf8');
+assert.match(implementation,/powerIdleDue\(input, millis\(\), keepAwake, externalPower\)/);
+assert.match(implementation,/WiFi\.setSleep\(sleeping && batteryPresent\)/,'Wi-Fi power saving is restricted to battery standby');
+const deepCondition = implementation.match(/if \((!inhibited && input\.sleeping[\s\S]*?)\)\s*enterBatterySleep\(\);/)[1]
+  .replaceAll('300000U', '300000').replace(/now - (batterySince|input.lastInput)/g, '((now - $1) >>> 0)');
+const deepDue = new Function('inhibited', 'input', 'batteryPresent', 'now', 'batterySince', 'return ' + deepCondition);
+const asleep = {sleeping: true, touchActive: false, lastInput: 0};
+assert.equal(deepDue(false, asleep, true, 299999, 0), false);
+assert.equal(deepDue(false, asleep, true, 300000, 0), true);
+assert.equal(deepDue(false, asleep, false, 600000, 0), false, 'USB or unknown voltage inhibits deep sleep');
+assert.equal(deepDue(false, asleep, true, 600000, 599999), false, 'freshly unplugged panel waits five minutes');
+assert.equal(deepDue(true, asleep, true, 600000, 0), false, 'provisioning and OTA inhibit deep sleep');
+assert.equal(deepDue(false, {...asleep, touchActive: true}, true, 600000, 0), false);
+assert.equal(deepDue(false, {...asleep, lastInput: 0xfffffff0}, true, 299984, 0xfffffff0), true, 'timer wrap');
+const supplyDecision = implementation.slice(implementation.indexOf('  const int cellRef'), implementation.indexOf('  const bool onCell'))
+  .replace(/const (?:int|bool) /g, 'const ').replace('usb_serial_jtag_is_connected()', 'hasHost');
+const detectSupply = new Function('env', 'batteryMv', 'hasHost', 'with(env){' + supplyDecision + 'return externalPower = usb;}');
+const supply = {supplyCalibration: (3570 << 16) | 4120, supplyDisagreements: 0, externalPower: false};
+assert.equal(detectSupply(supply, 4120, false), false);
+assert.equal(detectSupply(supply, 4100, false), true, 'power-only cable after two settled samples');
+assert.equal(detectSupply(supply, 3550, false), true, 'a single low sample does not switch sources');
+assert.equal(detectSupply(supply, 4000, false), true);
+assert.equal(detectSupply(supply, 3550, false), true);
+assert.equal(detectSupply(supply, 3550, false), false, 'unplugged battery after two low samples');
+assert.equal(detectSupply(supply, 3550, true), true, 'an enumerating host works even below the voltage threshold');
 assert.match(implementation,/input\.sleepSeconds = 30/,'default sleep is30s');
 assert.doesNotMatch(implementation,/Wire\.begin|i2c_driver_install|i2c_new_master_bus/);
 assert.match(implementation,/i2c_master_write_read_device\(I2C_NUM_0, 0x5a/);
@@ -63,7 +90,7 @@ assert.equal(effectState.effectCount,1,'a busy driver is allowed to finish');
 effectState.now=181; effectState.driverBusy=false; interfaceEffect(effectState,25);
 assert.equal(effectState.effectCount,2);
 assert.match(main,/Touch_Init\(\);[\s\S]*?powerBegin\(displayBrightness\);\s*lcd_lvgl_Init\(\);/,'start boot haptics after I2C and before display setup');
-assert.match(implementation,/if \(enabled && available\) \{[\s\S]*?xTaskCreate\(bootHapticsTask/,'boot haptics honor the saved preference');
+assert.match(implementation,/if \(!wokeFromInput && enabled && available\) \{[\s\S]*?xTaskCreate\(bootHapticsTask/,'physical wake skips boot vibration');
 assert.match(implementation,/writeReg\(hapticFeedbackReg,feedbackRegister \| hapticSelectLra\)[\s\S]*?writeReg\(hapticControl3Reg,\(control3Register & ~hapticLraOpenLoop\) \| hapticRtpUnsigned\)/,'startup selects closed-loop LRA drive');
 assert.match(implementation,/writeReg\(hapticModeReg,hapticRtpMode\) &&\s*writeReg\(hapticRtpReg,hapticFullScale\)/,'startup drives the RTP register in continuous playback mode');
 assert.match(implementation,/readReg\(hapticLraPeriodReg,bootHapticResonancePeriod\)/,'capture measured actuator resonance while still driven');

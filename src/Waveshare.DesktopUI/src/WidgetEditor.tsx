@@ -20,9 +20,9 @@ import { defaultEncoderStep, defaultWidgets, maxWidgetCards as maxCards, newCard
 type Drop = { id: string; position: 'before' | 'inside' | 'after' }
 const bytes = (text: string) => new TextEncoder().encode(text).length
 export type WidgetPage = 'widgets' | 'mqtt' | 'alice' | 'device'
-export default function WidgetEditor({ page, displayControls, onOpenAlice, settings = defaultWidgets, busy, connected, mediaColors, alice, pairedWifi }: {
+export default function WidgetEditor({ page, displayControls, onOpenAlice, onOpenCards, settings = defaultWidgets, busy, connected, mediaColors, alice, pairedWifi }: {
   page: WidgetPage; displayControls?: ReactNode; mediaColors?: string[]; settings?: WidgetSettings
-  busy: boolean; connected: boolean; alice?: AliceAccount; pairedWifi: boolean; onOpenAlice: () => void
+  busy: boolean; connected: boolean; alice?: AliceAccount; pairedWifi: boolean; onOpenAlice: () => void; onOpenCards: () => void
 }) {
   const [profile, setProfile] = useState(() => structuredClone(settings.profile))
   const [broker, setBroker] = useState(() => ({ ...settings.broker, password: '', clearPassword: false }))
@@ -141,6 +141,7 @@ export default function WidgetEditor({ page, displayControls, onOpenAlice, setti
     setProfile(importPlan.profile)
     setSelected(importPlan.profile.cards[profile.cards.length]?.id ?? selected)
     setDirty(true)
+    onOpenCards()
   }
   const changeBroker = (fields: Partial<BrokerDraft>) => {
     setBroker(previous => ({ ...previous, ...fields }))
@@ -176,14 +177,14 @@ export default function WidgetEditor({ page, displayControls, onOpenAlice, setti
   </div>
   return <section className="widget-editor">
     <fieldset disabled={busy || saving} className="workspace-fields">
-      <div className="workspace-toolbar">
-        <Badge variant="outline">{dirty ? 'Есть изменения' : settings.applied ? 'На устройстве' : settings.saved ? 'На ПК' : 'Новый профиль'}</Badge>
+      {page !== 'alice' && <div className="workspace-toolbar">
+        <Badge variant="outline">{dirty ? 'Несохранённые изменения' : settings.applied ? 'На устройстве' : settings.saved ? 'На ПК' : 'Новый профиль'}</Badge>
         <div className="widget-save-row">
           <Button variant="outline" disabled={!connected || dirty || busy || saving} onClick={() => send('profileSend')}><Send />Передать повторно</Button>
           <Button disabled={busy || saving} onClick={() => void save()}><Save />{connected ? 'Сохранить и передать' : 'Сохранить на ПК'}</Button>
         </div>
-      </div>
-      {error && <div className="notification" role="alert">{error}</div>}
+      </div>}
+      {page !== 'alice' && error && <div className="notification" role="alert">{error}</div>}
       {page === 'widgets' && <>
         <Card className="widget-profile-card">
           <div className="room-settings-grid">
@@ -228,6 +229,7 @@ export default function WidgetEditor({ page, displayControls, onOpenAlice, setti
       {page === 'mqtt' && <MqttBrokerSettings broker={broker} onChange={changeBroker} />}
       {page === 'alice' && <AliceAccountPanel key={settings.deviceId} account={alice} paired={pairedWifi}
         rooms={profile.cards.filter(c => c.kind === 'group' && depthOf(c.id) < 6).map(c => ({ id: c.id, name: c.name }))}
+        boundDevices={new Set(profile.cards.flatMap(c => c.alice?.deviceId ? [c.alice.deviceId] : []))}
         previewImport={previewImport} onImport={importAlice} />}
       {page === 'device' && <>
         <OverviewDisplaySettings size={profile.overviewTextSize} onChange={overviewTextSize => {

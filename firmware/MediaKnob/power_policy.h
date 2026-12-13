@@ -7,8 +7,11 @@ struct PowerInputPolicy {
 };
 static bool powerTimeoutAllowed(int seconds)
 { return seconds == 0 || seconds == 15 || seconds == 30 || seconds == 60 || seconds == 120 || seconds == 300; }
-static bool powerIdleDue(const PowerInputPolicy &p, uint32_t now, bool inhibited)
-{ return !p.sleeping && p.sleepSeconds && !inhibited && !p.touchActive && (uint32_t)(now - p.lastInput) >= (uint32_t)p.sleepSeconds * 1000; }
+static bool powerIdleDue(const PowerInputPolicy &p, uint32_t now, bool inhibited, bool externalPower)
+{
+  const unsigned seconds = externalPower ? 30 : p.sleepSeconds;
+  return !p.sleeping && seconds && !inhibited && !p.touchActive && (uint32_t)(now - p.lastInput) >= seconds * 1000;
+}
 static bool powerPolicyTouch(PowerInputPolicy &p, bool pressed, uint32_t now)
 {
   p.touchActive = pressed;

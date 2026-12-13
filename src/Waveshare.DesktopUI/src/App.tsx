@@ -108,7 +108,7 @@ export default function App() {
     <main><header><div><div className="eyebrow">{view === 'mixer' ? 'УПРАВЛЕНИЕ ЗВУКОМ' : 'НАСТРОЙКА УСТРОЙСТВА'}</div><h1>{title}</h1></div><Button variant="outline" data-testid="settings-button" onClick={() => setSettings(true)}><Settings2 /> Настройки</Button></header>
       {(error || state.busy) && <div role="status" className="notification">{state.busy ? 'Выполняется операция…' : error}<Button size="sm" variant="ghost" onClick={() => setError('')} disabled={state.busy}>Закрыть</Button></div>}
       <div className="page-transition" hidden={view === 'mixer'}>
-        <WidgetEditor page={view === 'mixer' ? 'widgets' : view} onOpenAlice={() => openPage('alice')}
+        <WidgetEditor page={view === 'mixer' ? 'widgets' : view} onOpenAlice={() => openPage('alice')} onOpenCards={() => openPage('widgets')}
           displayControls={displayControls} alice={state.alice} pairedWifi={state.connection.mode === 'wifi' && state.connection.paired}
           mediaColors={[activeColor,mutedColor]} settings={state.widgets} busy={state.busy} connected={state.connection.connected} />
       </div>

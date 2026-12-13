@@ -332,7 +332,7 @@ public sealed partial class MainForm : Form
                 sleepSeconds = deviceSleepSeconds, hapticsEnabled = deviceHapticsEnabled,
                 batteryPercent, externalPower, hapticsAvailable = deviceHapticsAvailable, displaySleeping = deviceDisplaySleeping },
             mediaColors,
-            alice = new { connected = aliceAccount != null, clientId = aliceAccount?.ClientId ?? "", devices = aliceCatalog.Devices, scenarios = aliceCatalog.Scenarios, rooms = aliceCatalog.Rooms },
+            alice = new { connected = aliceAccount != null, clientId = aliceAccount?.ClientId ?? "", devices = aliceCatalog.Devices, scenarios = aliceCatalog.Scenarios, rooms = aliceCatalog.Rooms, households = aliceCatalog.Households },
             media = new { title = state.Title, artist = state.Artist, playback = state.Playback, position = state.Position, duration = state.Duration },
             widgets = new { profile = widgetProfile, broker = new { host = widgetBroker.Host, port = widgetBroker.Port, username = widgetBroker.Username,
                 passwordSet = !string.IsNullOrEmpty(widgetBroker.Password) }, saved = profileStored, sending = sendingProfile,

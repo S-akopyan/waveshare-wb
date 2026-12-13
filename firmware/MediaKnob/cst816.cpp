@@ -52,7 +52,7 @@ uint8_t getTouch(uint16_t *x,uint16_t *y)
 {
   uint8_t GetNum = 0;
   uint8_t data[7] = {0};
-  I2C_read_buff(EXAMPLE_TOUCH_ADDR,0x00,data,7);
+  if (I2C_read_buff(EXAMPLE_TOUCH_ADDR,0x00,data,7) != ESP_OK) return 0;
   GetNum = data[2];
   if(GetNum)
   {

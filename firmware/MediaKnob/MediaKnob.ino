@@ -54,7 +54,7 @@ static void hello(bool wifi = false)
 {
   cJSON *root = cJSON_CreateObject();
   cJSON_AddStringToObject(root,"type","hello"); cJSON_AddNumberToObject(root,"version",1);
-  cJSON_AddStringToObject(root,"firmware","MediaKnob-0.19.24");
+  cJSON_AddStringToObject(root,"firmware","MediaKnob-0.19.29");
   cJSON_AddNumberToObject(root,"brightness",displayBrightness); powerAddState(root);
   char *message = cJSON_PrintUnformatted(root);
   if (message) { if (wifi) networkSend(message); else Serial.println(message); cJSON_free(message); }
@@ -456,7 +456,7 @@ static void processLine(const char *line, bool fromWifi = false)
   }
   if (strcmp(type, "ping") == 0)
   {
-    char response[350]; snprintf(response, sizeof(response), "{\"type\":\"pong\",\"version\":1,\"firmware\":\"MediaKnob-0.19.24\",\"online\":%s,\"volume\":%d,\"uptime\":%lu,\"mixerId\":\"%s\",\"iconHash\":\"%s\"}", online ? "true" : "false", currentVolume, (unsigned long)millis(), mixerTarget, iconCurrentHash());
+    char response[350]; snprintf(response, sizeof(response), "{\"type\":\"pong\",\"version\":1,\"firmware\":\"MediaKnob-0.19.29\",\"online\":%s,\"volume\":%d,\"uptime\":%lu,\"mixerId\":\"%s\",\"iconHash\":\"%s\"}", online ? "true" : "false", currentVolume, (unsigned long)millis(), mixerTarget, iconCurrentHash());
     if (fromWifi) networkSend(response); else Serial.println(response);
   }
   cJSON_Delete(root);
@@ -510,12 +510,14 @@ void setup()
   displayBrightness = constrain(displaySettings.getUChar("brightness", 78), 1, 100);
   powerBegin(displayBrightness);
   lcd_lvgl_Init();
+  powerShowWakeFrame();
   createUi();
   networkBegin();
   widgetBegin();
   knob_config_t config = { .gpio_encoder_a = 8, .gpio_encoder_b = 7 };
   knob = iot_knob_create(&config);
   assert(knob);
+  powerEncoderReady();
   hello();
   electricDemoBegin();
 }

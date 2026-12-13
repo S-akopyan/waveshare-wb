@@ -162,19 +162,6 @@
 .battery-level { display:inline-flex;align-items:center;gap:5px;margin-left:auto;color:#a1a1aa;font-size:11px;font-variant-numeric:tabular-nums; }
 .battery-level[data-low=true] { color:#fbbf24; }
 
-.alice-import-dialog {
-  width: min(460px, calc(100vw - 32px));
-  margin: auto;
-  padding: 24px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--card);
-  color: var(--card-foreground);
-  box-shadow: 0 16px 64px #0007;
-}
-.alice-import-dialog::backdrop { background: #0009; }
-.alice-import-dialog h3 { margin: 0 0 12px; }
-.alice-import-dialog p { margin-bottom: 16px; color: var(--muted-foreground); }
 .widget-tree-scroll {
   max-height: min(65vh, 690px);
   overflow-y: auto;
@@ -204,11 +191,24 @@
 .display-caption-preview > svg { color: var(--primary); flex-shrink: 0; }
 .display-caption-preview > div { display: grid; }
 .display-caption-preview small { color: var(--muted-foreground); }
-.alice-import-dialog { max-height: 85vh; overflow: auto; width: min(580px, calc(100vw - 32px)); }
-.alice-room-mapping { display: grid; gap: 12px; margin-bottom: 16px; }
-.alice-room-row { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 12px; align-items: center; }
-.alice-room-row label { min-width: 0; overflow-wrap: anywhere; }
-.alice-room-row label span { color: var(--muted-foreground); }
+.alice-catalog { display: grid; gap: 24px; }
+.alice-catalog-toolbar, .alice-catalog-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.alice-catalog-toolbar h2, .alice-home h3, .alice-room h4 { margin: 0; }
+.alice-home { min-width: 0; display: grid; gap: 10px; }
+.alice-home h3 { display: flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.alice-home h3 svg { flex: none; color: var(--muted-foreground); }
+.alice-room { padding: 14px 16px; gap: 12px; min-width: 0; }
+.alice-room-header { display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, 230px); align-items: center; gap: 12px; }
+.alice-room h4 { overflow-wrap: anywhere; font-size: 14px; font-weight: 600; }
+.alice-destination { display: grid; gap: 5px; }
+.alice-destination label { font-size: 11px; color: var(--muted-foreground); }
+.widget-editor .alice-destination .widget-select-trigger { height: 34px; }
+.alice-device-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 6px 14px; margin: 0; padding: 10px 0 0; list-style: none; border-top: 1px solid var(--border); }
+.alice-device-list li { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.alice-device-list li small { margin-left: auto; color: var(--muted-foreground); white-space: nowrap; }
+.alice-device-icon { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 7px; color: #93c5fd; background: #17233d; }
+.alice-empty, .alice-import-actions span { margin: 0; color: var(--muted-foreground); font-size: 12px; }
+.alice-import-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
 @media (max-width: 780px) {
   .sidebar-nav { display: flex; gap: 4px; flex-wrap: wrap; }
   .widget-editor-columns .widget-tree-scroll { contain: none; flex: auto; max-height: min(45vh, 360px); }
@@ -216,5 +216,5 @@
   .room-settings-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 520px) {
-  .display-profile, .alice-room-row { grid-template-columns: minmax(0, 1fr); }
+  .display-profile, .alice-room-header { grid-template-columns: minmax(0, 1fr); }
 }

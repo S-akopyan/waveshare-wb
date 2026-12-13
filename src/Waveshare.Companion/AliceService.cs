@@ -15,16 +15,19 @@ internal sealed record AliceDevice(string Id, string Name, string Room, bool Tog
 {
     public string Type { get; init; } = "";
     public string RoomId { get; init; } = "";
+    public string HouseholdId { get; init; } = "";
     public List<AliceCatalogCommand> Commands { get; } = [];
     public List<AliceCatalogProperty> Properties { get; } = [];
     public List<string> Unsupported { get; } = [];
 }
 internal sealed record AliceScenario(string Id, string Name);
-internal sealed record AliceRoom(string Id, string Name);
+internal sealed record AliceHousehold(string Id, string Name);
+internal sealed record AliceRoom(string Id, string Name, string HouseholdId);
 internal sealed record AliceCatalog(List<AliceDevice> Devices, List<AliceScenario> Scenarios)
 {
     internal static AliceCatalog Empty => new([], []);
     public List<AliceRoom> Rooms { get; } = [];
+    public List<AliceHousehold> Households { get; } = [];
 }
 
 internal static class AliceService
@@ -81,14 +84,20 @@ internal static class AliceService
     {
         if (Field(root, "status") != "ok") throw new IOException("Яндекс не вернул каталог умного дома.");
         var catalog = AliceCatalog.Empty;
-        var rooms = new Dictionary<string, string>();
+        var households = new HashSet<string>();
+        foreach (var household in Items(root, "households"))
+        {
+            var id = Field(household, "id");
+            if (id.Length > 0 && households.Add(id)) catalog.Households.Add(new(id, Field(household, "name")));
+        }
+        var rooms = new Dictionary<string, AliceRoom>();
         var roomByDevice = new Dictionary<string, string>();
         foreach (var room in Items(root, "rooms"))
         {
             var id = Field(room, "id");
-            var name = Field(room, "name");
-            if (id.Length == 0 || !rooms.TryAdd(id, name)) continue;
-            catalog.Rooms.Add(new(id, name));
+            var entry = new AliceRoom(id, Field(room, "name"), Field(room, "household_id"));
+            if (id.Length == 0 || !rooms.TryAdd(id, entry)) continue;
+            catalog.Rooms.Add(entry);
             foreach (var member in Items(room, "devices"))
                 if (member.ValueKind == JsonValueKind.String && member.GetString() is { Length: > 0 } deviceId)
                     roomByDevice.TryAdd(deviceId, id);
@@ -104,8 +113,13 @@ internal static class AliceService
                 Child(Child(power, "parameters"), "split").ValueKind != JsonValueKind.True;
             var roomId = Field(device, "room");
             if (roomId.Length == 0) roomId = roomByDevice.GetValueOrDefault(id, "");
-            var entry = new AliceDevice(id, Field(device, "name"), rooms.GetValueOrDefault(roomId, ""),
-                readablePower || powerButton, [], powerButton) { Type = Field(device, "type"), RoomId = roomId };
+            var room = rooms.GetValueOrDefault(roomId);
+            var householdId = Field(device, "household_id");
+            var entry = new AliceDevice(id, Field(device, "name"), room?.Name ?? "", readablePower || powerButton, [], powerButton)
+            {
+                Type = Field(device, "type"), RoomId = roomId,
+                HouseholdId = householdId.Length > 0 ? householdId : room?.HouseholdId ?? ""
+            };
             foreach (var cap in capabilities) ReadCapability(entry, cap);
             foreach (var property in Items(device, "properties")) ReadProperty(entry, property);
             catalog.Devices.Add(entry);
